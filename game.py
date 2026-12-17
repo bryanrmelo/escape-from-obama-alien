@@ -15,6 +15,7 @@ from map import Map, MINIMAP_SCALE, TILE
 from sound import Sound
 from effects import Effects
 from voice import Voice
+from leaderboard import Leaderboard
 
 TEXT_SPEED = 40  # letras por segundo no efeito máquina de escrever
 # tom de voz de cada NPC, em semitons (positivo = mais agudo)
@@ -28,6 +29,9 @@ PLAYING = 'playing'
 GAME_OVER = 'game_over'
 VICTORY = 'victory'
 LEVEL_SELECT = 'level_select'
+NAME_ENTRY = 'name_entry'  # digitando o nome para o ranking online
+RANKING = 'ranking'  # top 10 da fase
+NAME_MAX = 12
 
 # no navegador (pygbag) o Python roda como WebAssembly e sys.platform vale 'emscripten'
 IS_WEB = sys.platform == 'emscripten'
@@ -112,6 +116,9 @@ class Game:
 
         self.best_times = {}  # fase -> melhor tempo de vitória nesta sessão
         self.new_record = False
+        self.leaderboard = Leaderboard()
+        self.player_name = ''  # lembrado entre partidas
+        self.submitted = False  # já enviou o tempo desta vitória
         self.state = MENU
         self.language = self.config.language
         self.reset()
@@ -178,14 +185,14 @@ class Game:
             if event.type == pygame.QUIT:
                 self.quit()
             elif event.type == pygame.KEYDOWN:
-                self.on_keydown(event.key)
+                self.on_keydown(event.key, event.unicode)
             elif event.type == pygame.KEYUP:
                 self.on_keyup(event.key)
 
     def back_key(self):
         return pygame.K_v if self.language == 'PT-BR' else pygame.K_b
 
-    def on_keydown(self, key):
+    def on_keydown(self, key, char=''):
         if key == pygame.K_F3:
             self.debug = not self.debug
             return
@@ -217,15 +224,41 @@ class Game:
                 self.sound.play('select')
             elif key in (pygame.K_SPACE, pygame.K_RETURN):
                 self.start_level()
+            elif key == pygame.K_r and self.leaderboard.enabled:
+                self.open_ranking()
             elif key in (pygame.K_ESCAPE, self.back_key()):
                 self.state = MENU
+
+        elif self.state == NAME_ENTRY:
+            if key == pygame.K_RETURN and self.player_name.strip():
+                self.player_name = self.player_name.strip()
+                self.leaderboard.submit(self.player_name, self.level, self.elapsed)
+                self.submitted = True
+                self.sound.play('select')
+                self.state = RANKING
+            elif key == pygame.K_BACKSPACE:
+                self.player_name = self.player_name[:-1]
+            elif key == pygame.K_ESCAPE:
+                self.state = VICTORY
+            elif char.isprintable() and char and len(self.player_name) < NAME_MAX:
+                self.player_name += char
+
+        elif self.state == RANKING:
+            if key == pygame.K_SPACE:
+                self.start_level()
+            elif key in (pygame.K_ESCAPE, self.back_key()):
+                self.sound.play('select')
+                self.state = LEVEL_SELECT
 
         elif self.state in (ABOUT, OPTIONS):
             if key == self.back_key():
                 self.state = MENU
 
         elif self.state in (GAME_OVER, VICTORY):
-            if key == pygame.K_SPACE:  # joga de novo a mesma fase
+            if key == pygame.K_RETURN and self.state == VICTORY and self.leaderboard.enabled and not self.submitted:
+                self.sound.play('select')
+                self.state = NAME_ENTRY
+            elif key == pygame.K_SPACE:  # joga de novo a mesma fase
                 self.start_level()
             elif key == pygame.K_ESCAPE:  # volta para escolher outra fase
                 self.sound.play('select')
@@ -441,6 +474,7 @@ class Game:
         self.fx.flash((255, 230, 120), 0.6)
         best = self.best_times.get(self.level)
         self.new_record = best is None or self.elapsed < best
+        self.submitted = False
         if self.new_record:
             self.best_times[self.level] = self.elapsed
 
@@ -513,6 +547,10 @@ class Game:
             self.draw_victory()
         elif self.state == LEVEL_SELECT:
             self.draw_level_select()
+        elif self.state == NAME_ENTRY:
+            self.draw_name_entry()
+        elif self.state == RANKING:
+            self.draw_ranking()
 
     def to_screen(self, rect):
         # converte posição no mapa para posição na tela
@@ -949,6 +987,8 @@ class Game:
 
         hint = ('Setas ou 1-3 escolhem  ·  Espaço joga  ·  Esc volta' if pt
                 else 'Arrows or 1-3 to choose  ·  Space to play  ·  Esc to go back')
+        if self.leaderboard.enabled:
+            hint += '  ·  R ranking'
         label = self.font.render(hint, True, black)
         self.screen.blit(label, label.get_rect(center=(sw // 2, 390)))
 
@@ -990,11 +1030,80 @@ class Game:
             rec = self.font_menu_small.render('Novo recorde!' if pt else 'New record!', True, (120, 255, 120))
             if int(self.time * 3) % 2:
                 self.screen.blit(rec, rec.get_rect(center=(cx, 310)))
+        if self.leaderboard.enabled and not self.submitted:
+            tip = self.font.render('Enter salva seu tempo no ranking online' if pt
+                                   else 'Enter saves your time to the online ranking', True, (255, 220, 80))
+            self.screen.blit(tip, tip.get_rect(center=(cx, 345)))
         hint = self.font.render('Espaço joga de novo  ·  Esc escolhe outra fase' if pt
                                 else 'Space to play again  ·  Esc to choose another level', True, self.config.white)
         rect = hint.get_rect(center=(cx, 380))
         self.screen.blit(hint, rect)
         pygame.draw.rect(self.screen, self.config.white, rect.inflate(10, 6), 1)
+
+    # ---------- ranking online ----------
+
+    def open_ranking(self):
+        self.sound.play('select')
+        self.leaderboard.load(self.level)
+        self.state = RANKING
+
+    def draw_name_entry(self):
+        pt = self.language == 'PT-BR'
+        self.screen.fill((15, 20, 45))
+        cx = self.screen.get_width() // 2
+        title = self.font_menu.render('Seu nome' if pt else 'Your name', True, (255, 220, 80))
+        self.screen.blit(title, title.get_rect(center=(cx, 170)))
+        cursor = '_' if int(self.time * 2) % 2 else ' '
+        box = pygame.Rect(0, 0, 220, 36)
+        box.center = (cx, 230)
+        pygame.draw.rect(self.screen, self.config.white, box, 2)
+        name = self.font_menu.render(self.player_name + cursor, True, self.config.white)
+        self.screen.blit(name, name.get_rect(center=box.center))
+        info = self.font.render(('Tempo: ' if pt else 'Time: ') + self.format_time(self.elapsed), True, self.config.white)
+        self.screen.blit(info, info.get_rect(center=(cx, 280)))
+        hint = self.font.render('Enter envia  ·  Esc cancela' if pt else 'Enter to send  ·  Esc to cancel',
+                                True, self.config.white)
+        self.screen.blit(hint, hint.get_rect(center=(cx, 380)))
+
+    def draw_ranking(self):
+        pt = self.language == 'PT-BR'
+        lb = self.leaderboard
+        self.screen.fill((15, 20, 45))
+        cx = self.screen.get_width() // 2
+        name = LEVELS[self.level]['name']['PT-BR' if pt else 'EN-US']
+        title = self.font_menu.render('Ranking - ' + name, True, (255, 220, 80))
+        self.screen.blit(title, title.get_rect(center=(cx, 70)))
+        status = lb.status.get(self.level)
+        msg = None
+        if lb.sending:
+            msg = 'Enviando...' if pt else 'Sending...'
+        elif status == 'loading' and self.level not in lb.entries:
+            msg = 'Carregando...' if pt else 'Loading...'
+        elif status == 'error':
+            msg = 'Sem conexão com o ranking' if pt else 'Could not reach the ranking'
+        elif not lb.entries.get(self.level):
+            msg = 'Ninguém venceu esta fase ainda' if pt else 'Nobody has won this level yet'
+        if msg:
+            label = self.font_menu_small.render(msg, True, self.config.white)
+            self.screen.blit(label, label.get_rect(center=(cx, 220)))
+        else:
+            for k, row in enumerate(lb.entries[self.level]):
+                mine = self.submitted and row['name'] == self.player_name and \
+                    abs(row['time_seconds'] - self.elapsed) < 0.02
+                color = (120, 255, 120) if mine else self.config.white
+                y = 115 + k * 24
+                for text, x, anchor in ((f'{k + 1}.', cx - 130, 'midright'),
+                                        (row['name'], cx - 115, 'midleft'),
+                                        (self.format_time(row['time_seconds']), cx + 130, 'midright')):
+                    label = self.font_menu_small.render(text, True, color)
+                    self.screen.blit(label, label.get_rect(**{anchor: (x, y)}))
+        if lb.sent_ok is False and self.submitted:
+            err = self.font.render('Não foi possível enviar seu tempo' if pt else 'Could not send your time',
+                                   True, (255, 120, 120))
+            self.screen.blit(err, err.get_rect(center=(cx, 360)))
+        hint = self.font.render('Espaço joga esta fase  ·  Esc volta' if pt else 'Space to play  ·  Esc to go back',
+                                True, self.config.white)
+        self.screen.blit(hint, hint.get_rect(center=(cx, 390)))
 
     def draw_text(self, text, anchor):
         # texto branco centralizado acima do ponto, com caixa escura atrás, sem sair da tela
