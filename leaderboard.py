@@ -9,23 +9,26 @@ IS_WEB = sys.platform == 'emscripten'
 TOP = 10
 
 # No navegador o Python não tem rede própria: usamos o fetch do JavaScript.
-# Esta função JS devolve uma Promise com o texto da resposta (ou 'ERR' + texto se falhar).
+# O pygbag não consegue dar await numa Promise do JS (o await nunca volta), então o JS
+# guarda a resposta em window.lbResults e o Python consulta (lbPoll) até ela chegar.
 JS_HELPER = """
-window.lbRequest = async function (method, url, key, body) {
-    try {
-        const r = await fetch(url, {
-            method: method,
-            headers: {apikey: key, Authorization: 'Bearer ' + key,
-                      'Content-Type': 'application/json', Prefer: 'return=minimal'},
-            body: body || undefined,
-        });
-        const text = await r.text();
-        return r.ok ? text : 'ERR' + text;
-    } catch (e) {
-        return 'ERR' + e;
-    }
+window.lbResults = {}; window.lbNext = 0;
+window.lbStart = function (method, url, key, body) {
+    const id = String(++window.lbNext);
+    window.lbResults[id] = '';
+    fetch(url, {method: method, headers: {apikey: key, Authorization: 'Bearer ' + key,
+        'Content-Type': 'application/json', Prefer: 'return=minimal'}, body: body || undefined})
+      .then(async r => { const t = await r.text(); window.lbResults[id] = (r.ok ? 'OK' : 'ERR') + t; })
+      .catch(e => { window.lbResults[id] = 'ERR' + e; });
+    return id;
+};
+window.lbPoll = function (id) {
+    const r = window.lbResults[id];
+    if (r) delete window.lbResults[id];
+    return r || '';
 };
 """
+TIMEOUT = 15  # segundos esperando a resposta no navegador
 
 
 class Leaderboard:
@@ -49,10 +52,19 @@ class Leaderboard:
             if not self._js_ready:
                 platform.window.eval(JS_HELPER)
                 self._js_ready = True
-            text = str(await platform.window.lbRequest(method, url, SUPABASE_KEY, data))
+            req_id = str(platform.window.lbStart(method, url, SUPABASE_KEY, data))
+            waited = 0
+            while True:
+                text = str(platform.window.lbPoll(req_id))
+                if text:
+                    break
+                if waited > TIMEOUT:
+                    raise IOError('tempo esgotado')
+                await asyncio.sleep(0.05)
+                waited += 0.05
             if text.startswith('ERR'):
                 raise IOError(text[3:])
-            return text
+            return text[2:]  # tira o 'OK'
         # no computador: urllib numa thread, para não travar o jogo
         return await asyncio.to_thread(self._urllib, method, url, data)
 
