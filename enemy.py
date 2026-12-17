@@ -1,6 +1,7 @@
 import pygame
 from map import TILE
 
+ENEMY_SPEED = 2.4  # pixels por quadro
 REPATH_TIME = 0.25  # de quanto em quanto tempo (s) recalcula o caminho, mesmo sem o jogador mudar de bloco
 
 
@@ -9,7 +10,7 @@ class Enemy:
         self.images = {n: pygame.image.load(f'images/enemy/{n}.png').convert_alpha() for n in (1, 2, 3, 4)}
         self.image = self.images[3]
         self.rect = self.image.get_rect()
-        self.velocity = 2.4  # pixels por quadro; o jogador anda 3, então dá para fugir andando
+        self.velocity = ENEMY_SPEED
         self.pos = pygame.Vector2(self.rect.center)  # posição com casas decimais (o rect só guarda inteiros)
         self.path = []  # lista de blocos (x, y) até o jogador
         self.target_cell = None  # bloco do jogador quando o caminho foi calculado

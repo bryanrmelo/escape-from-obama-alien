@@ -72,3 +72,7 @@ class NPC:
     def change_line(self, step, language):
         # avança/volta a fala sem passar do começo nem do fim
         self.line = max(0, min(self.line + step, len(self.lines(language)) - 1))
+
+    def finished(self, language):
+        # chegou na última fala
+        return self.line == len(self.lines(language)) - 1

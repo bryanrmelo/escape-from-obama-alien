@@ -17,6 +17,7 @@ FLOORS = {  # tipo de chão -> (coluna, linha) do bloco no tileset
     'grade': (1, 4),
 }
 CORRIDOR_WIDTH = 3
+MINIMAP_SCALE = 2  # pixels por bloco no minimapa
 
 
 # ---------- formas das salas: cada função devolve o conjunto de blocos (x, y) da sala ----------
@@ -96,6 +97,7 @@ class Map:
             self.floor.pop(cell, None)
 
         self.surface = self.render()
+        self.minimap = self.render_minimap()
 
     def carve_corridor(self, start, end):
         # corredor em "L": primeiro na horizontal, depois na vertical
@@ -160,6 +162,25 @@ class Map:
         for fx, color in ((cx - 90, (180, 30, 40)), (cx + 90, (40, 60, 150))):
             pygame.draw.line(surface, (200, 200, 200), (fx, cy - 4 * TILE), (fx, cy - 2 * TILE), 3)
             pygame.draw.rect(surface, color, (fx + 2, cy - 4 * TILE, 22, 14))
+
+    def render_minimap(self, scale=MINIMAP_SCALE):
+        # mapa pequeno: salas em cinza claro, corredores mais escuros, Salão Oval em azul
+        room_cells = set()
+        for room in self.rooms:
+            room_cells |= room.cells
+        # fundo opaco: assim a vinheta vermelha da tela não aparece por baixo do minimapa
+        surface = pygame.Surface((WIDTH * scale, HEIGHT * scale))
+        surface.fill((12, 12, 16))
+        for (x, y), kind in self.floor.items():
+            if (x, y) in self.oval.cells:
+                color = (60, 90, 180)
+            elif (x, y) in room_cells:
+                color = (150, 150, 160)
+            else:
+                color = (85, 85, 95)
+            surface.fill(color, (x * scale, y * scale, scale, scale))
+        pygame.draw.rect(surface, (255, 255, 255), surface.get_rect(), 1)
+        return surface
 
     def draw(self, screen, camera):
         screen.blit(self.surface, (0, 0), pygame.Rect(camera, screen.get_size()))
