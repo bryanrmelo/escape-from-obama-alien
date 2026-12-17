@@ -1,3 +1,4 @@
+import asyncio
 import random
 import sys
 import pygame
@@ -16,6 +17,9 @@ ABOUT = 'about'
 OPTIONS = 'options'
 PLAYING = 'playing'
 GAME_OVER = 'game_over'
+
+# no navegador (pygbag) o Python roda como WebAssembly e sys.platform vale 'emscripten'
+IS_WEB = sys.platform == 'emscripten'
 
 # posição de cada item no HUD (na tela) depois de pego
 HUD_SLOTS = [(208, 496), (240, 496), (272, 496)]
@@ -49,11 +53,17 @@ class Game:
         self.hud = Hud()
         self.menu = Menu(self.screen)
 
-        # estado do jogo
         self.state = MENU
         self.language = self.config.language
-        self.timer = self.config.game_timer
+        self.reset()
+
+    def reset(self):
+        # estado de uma partida; chamado no começo e ao jogar de novo depois do game over
+        for npc in self.npcs:
+            npc.line = 0
+        self.character.stop()
         self.enemy_spawned = False
+        self.timer = self.config.game_timer
         self.item_visible = [False] * len(self.npcs)  # item aparece depois de falar com o NPC
         self.item_taken = [False] * len(self.npcs)  # item foi para o HUD
         self.camera = (0, 0)
@@ -73,12 +83,15 @@ class Game:
 
     # ---------- loop principal ----------
 
-    def run(self):
+    async def run(self):
+        # assíncrono por causa do navegador: o await devolve o controle para a página a cada quadro,
+        # senão a aba trava. No computador funciona igual.
         while True:
             dt = self.clock.tick(60) / 1000  # segundos desde o último quadro
             self.handle_events()
             self.update(dt)
             self.draw()
+            await asyncio.sleep(0)
 
     # ---------- eventos ----------
 
@@ -102,7 +115,7 @@ class Game:
                 self.state = ABOUT
             elif key == pygame.K_o:
                 self.state = OPTIONS
-            elif key == pygame.K_q:
+            elif key == pygame.K_q and not IS_WEB:  # numa aba do navegador não há o que fechar
                 self.quit()
 
         elif self.state in (ABOUT, OPTIONS):
@@ -110,8 +123,9 @@ class Game:
                 self.state = MENU
 
         elif self.state == GAME_OVER:
-            if key == pygame.K_SPACE:
-                self.quit()
+            if key == pygame.K_SPACE:  # joga de novo
+                self.reset()
+                self.state = PLAYING
 
         elif self.state == PLAYING:
             if key == pygame.K_ESCAPE:

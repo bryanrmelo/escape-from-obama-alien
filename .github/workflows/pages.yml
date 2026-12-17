@@ -1,0 +1,53 @@
+# Gera a versão para navegador com o pygbag e publica no GitHub Pages a cada push na branch web
+name: Publicar no GitHub Pages
+
+on:
+  push:
+    branches: [web]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Instalar pygbag
+        run: pip install pygbag==0.9.3
+
+      # o pygbag empacota a pasta inteira, então copiamos só o que o jogo usa
+      - name: Copiar arquivos do jogo
+        run: |
+          mkdir -p staging/escape
+          rsync -a --exclude .git --exclude .github --exclude staging --exclude musics \
+                --exclude Docs --exclude '*.psd' --exclude .DS_Store ./ staging/escape/
+
+      - name: Gerar build web
+        run: python -m pygbag --build staging/escape
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: staging/escape/build/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

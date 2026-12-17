@@ -158,20 +158,12 @@ class Menu:
                 time.sleep(0.1)
     '''
     def game_over_screen(self, language, font, font_huge, black):
-        if language == 'PT-BR':
-            self.screen.fill((255, 255, 255))
-            self.screen.blit(font_huge.render('Jogo finalizado', True, black), [150, 156])
-            self.screen.blit(font.render('Aperte espaço para sair', True, black), [185, 320])
-
-            pygame.draw.line(self.screen, black, (180, 317), (315, 317))
-            pygame.draw.line(self.screen, black, (180, 335), (315, 335))
-            pygame.draw.line(self.screen, black, (180, 317), (180, 335))
-            pygame.draw.line(self.screen, black, (315, 317), (315, 335))
-        if language == 'EN-US':
-            self.screen.fill ((255, 255, 255))
-            self.screen.blit(font_huge.render('Game over', True, black), [170, 156])
-            self.screen.blit(font.render('Press space to leave', True, black), [190, 320])
-            pygame.draw.line(self.screen, black, (180, 317), (315, 317))
-            pygame.draw.line(self.screen, black, (180, 335), (315, 335))
-            pygame.draw.line(self.screen, black, (180, 317), (180, 335))
-            pygame.draw.line(self.screen, black, (315, 317), (315, 335))
+        title, hint = ('Jogo finalizado', 'Aperte espaço para jogar de novo') if language == 'PT-BR' \
+            else ('Game over', 'Press space to play again')
+        self.screen.fill((255, 255, 255))
+        center_x = self.screen.get_width() // 2
+        self.screen.blit(font_huge.render(title, True, black), font_huge.render(title, True, black).get_rect(center=(center_x, 170)))
+        label = font.render(hint, True, black)
+        rect = label.get_rect(center=(center_x, 326))
+        self.screen.blit(label, rect)
+        pygame.draw.rect(self.screen, black, rect.inflate(10, 6), 1)  # caixa em volta do texto
