@@ -69,18 +69,18 @@ class Menu:
             self.screen.fill((255, 255, 255))
             self.screen.blit(font.render('Sobre', True, black), [225, 100])
             self.screen.blit(font_menu_small.render('Créditos:', True, black), [128, 170])
-            self.screen.blit(font_menu_small.render('Bryan, Marcella e Júlia', True, black), [128, 210])
-            self.screen.blit(font_menu_small.render('Data: 30/11/19', True, black), [128, 230])
-            self.screen.blit(font.render('Versão: 0.01', True, black), [205, 450])
+            self.screen.blit(font_menu_small.render('Bryan e Marcella', True, black), [128, 210])
+            self.screen.blit(font_menu_small.render('Data: 17/12/26', True, black), [128, 230])
+            self.screen.blit(font.render('Versão: 0.02', True, black), [205, 450])
             self.screen.blit(font_menu_small.render('Voltar (V)', True, black), [220, 400])
         if language == 'EN-US':
             self.screen.fill((255, 255, 255))
             self.screen.blit(font.render('About', True, black), [225, 100])
             self.screen.blit(font_menu_small.render('Credits:' , True, black), [128, 170])
-            self.screen.blit(font_menu_small.render('Bryan, Marcella e Júlia', True, black), [128, 210])
-            self.screen.blit(font_menu_small.render('Date: 30/11/19', True, black), [128, 230])
+            self.screen.blit(font_menu_small.render('Bryan and Marcella', True, black), [128, 210])
+            self.screen.blit(font_menu_small.render('Date: 12/17/26', True, black), [128, 230])
             self.screen.blit(font.render('Back (B)', True, black), [220, 400])
-            self.screen.blit(font.render('Version: 0.01', True, black), [205, 450])
+            self.screen.blit(font.render('Version: 0.02', True, black), [205, 450])
 
     def draw_options(self, font, font_menu_small, black, language):
 
@@ -92,10 +92,10 @@ class Menu:
             self.screen.blit(font_menu_small.render('Idioma: ' + str(language), True, black), [128, 200])
 
             self.resolution_rect = pygame.draw.rect(self.screen, [255, 255, 255], [120, 240, 150, 22], 1)
-            self.screen.blit(font_menu_small.render('Resolução: 512x512', True, black), [128, 240])
+            self.screen.blit(font_menu_small.render('Resolução: do monitor', True, black), [128, 240])
 
             self.fullscreen_rect = pygame.draw.rect(self.screen, [255, 255, 255], [120, 280, 150, 22], 1)
-            self.screen.blit(font_menu_small.render('Tela cheia: False', True, black), [128, 280])
+            self.screen.blit(font_menu_small.render('Tela cheia: F11', True, black), [128, 280])
 
             self.screen.blit(font_menu_small.render('', True, black), [128, 320])
             self.screen.blit(font.render('Voltar (V)', True, black), [205, 450])
@@ -158,8 +158,8 @@ class Menu:
                 time.sleep(0.1)
     '''
     def game_over_screen(self, language, font, font_huge, black):
-        title, hint = ('Jogo finalizado', 'Aperte espaço para jogar de novo') if language == 'PT-BR' \
-            else ('Game over', 'Press space to play again')
+        title, hint = ('Jogo finalizado', 'Espaço joga de novo  ·  Esc escolhe outra fase') if language == 'PT-BR' \
+            else ('Game over', 'Space to play again  ·  Esc to choose another level')
         self.screen.fill((255, 255, 255))
         center_x = self.screen.get_width() // 2
         self.screen.blit(font_huge.render(title, True, black), font_huge.render(title, True, black).get_rect(center=(center_x, 170)))

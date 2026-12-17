@@ -51,7 +51,14 @@ def mix(*tracks):
     return [sum(t[i] for t in tracks if i < len(t)) for i in range(n)]
 
 
+PEAK = 0.5  # pico máximo de cada arquivo: deixa folga para vários sons tocarem juntos sem estourar
+
+
 def save(name, samples):
+    # sons com pico acima de PEAK são abaixados até PEAK; os mais baixos ficam como estão
+    top = max(abs(s) for s in samples) or 1
+    if top > PEAK:
+        samples = [s * PEAK / top for s in samples]
     os.makedirs(OUT, exist_ok=True)
     with wave.open(os.path.join(OUT, name), 'wb') as w:
         w.setnchannels(1)

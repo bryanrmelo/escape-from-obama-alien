@@ -10,6 +10,7 @@ from npc import NPC
 from hud import Hud
 from menu import Menu
 from boss import Boss
+from levels import LEVELS
 from map import Map, MINIMAP_SCALE, TILE
 from sound import Sound
 from effects import Effects
@@ -26,20 +27,36 @@ OPTIONS = 'options'
 PLAYING = 'playing'
 GAME_OVER = 'game_over'
 VICTORY = 'victory'
+LEVEL_SELECT = 'level_select'
 
 # no navegador (pygbag) o Python roda como WebAssembly e sys.platform vale 'emscripten'
 IS_WEB = sys.platform == 'emscripten'
 
 # posição de cada item no HUD (na tela) depois de pego
-HUD_SLOTS = [(208, 496), (240, 496), (272, 496)]
+# inventário: painel no meio de baixo da tela com 3 espaços (centro de cada um)
+SLOT_SIZE = 40
+SLOT_GAP = 46  # distância entre os centros dos espaços
+FLY_TIME = 0.5  # tempo que o item leva voando até o inventário (ver effects.fly)
 
 
 class Game:
     def __init__(self):
+        # buffer de áudio maior: no navegador um buffer pequeno não dá conta e o som picota/estala
+        pygame.mixer.pre_init(44100, -16, 2, 2048 if IS_WEB else 1024)
         pygame.init()
         self.config = settings.Settings()
         pygame.display.set_caption("Escape from Obama's Alien")
-        self.screen = pygame.display.set_mode((self.config.resolution_x, self.config.resolution_y))
+        # No computador a tela segue o monitor: mesma proporção, ocupando tudo, e o jogo mostra
+        # mais do mapa. Cada pixel do jogo vira um bloco inteiro de pixels do monitor (2x2 num
+        # 1920x1080, por ex.), então a arte continua nítida. F11 alterna tela cheia/janela.
+        # No navegador o pygbag ajusta o canvas à página, então lá fica em 512x512.
+        page_size = (self.config.resolution_x, self.config.resolution_y)
+        if IS_WEB:
+            self.screen = pygame.display.set_mode(page_size)
+        else:
+            self.screen = pygame.display.set_mode(self.logical_size(page_size), pygame.SCALED | pygame.FULLSCREEN)
+        # menus e telas de fim são desenhados numa "página" 512x512 centralizada na tela
+        self.page = pygame.Surface(page_size)
         self.clock = pygame.time.Clock()
 
         # fontes
@@ -50,7 +67,9 @@ class Game:
         self.font_huge = pygame.font.SysFont(None, 44)
 
         # objetos do jogo
-        self.map = Map(self.config)
+        self.maps = [Map(self.config, level) for level in LEVELS]  # montados uma vez só
+        self.level = 0
+        self.map = self.maps[0]
         self.character = Character()
         self.enemy = Enemy()
         self.boss = Boss(self.screen)
@@ -60,7 +79,15 @@ class Game:
             NPC('images/npc3.png', 'images/item3.png', 'cientista'),
         ]
         self.hud = Hud()
-        self.menu = Menu(self.screen)
+        # silhueta escura de cada item, mostrada no espaço vazio do inventário
+        self.silhouettes = []
+        for npc in self.npcs:
+            shadow = npc.image_item.copy()
+            shadow.fill((0, 0, 0, 255), special_flags=pygame.BLEND_RGBA_MIN)
+            shadow.fill((70, 70, 85, 0), special_flags=pygame.BLEND_RGBA_ADD)
+            shadow.set_alpha(110)
+            self.silhouettes.append(shadow)
+        self.menu = Menu(self.page)
         self.sound = Sound(self.config)
         self.fx = Effects()
         self.voice = Voice(volume=self.config.volume * 0.7)
@@ -69,11 +96,18 @@ class Game:
         self.time = 0  # tempo total, usado nas animações
         self.vignette = self.make_corner_glow(110)
 
-        self.best_time = None  # melhor tempo de vitória nesta sessão
+        self.best_times = {}  # fase -> melhor tempo de vitória nesta sessão
         self.new_record = False
         self.state = MENU
         self.language = self.config.language
         self.reset()
+
+    def start_level(self):
+        self.sound.play('select')
+        self.map = self.maps[self.level]
+        self.reset()
+        self.state = PLAYING
+        self.sound.play_music()
 
     def reset(self):
         # estado de uma partida; chamado no começo e ao jogar de novo depois do game over
@@ -81,12 +115,13 @@ class Game:
             npc.line = 0
         self.character.stop()
         self.character.reset_stamina()
-        self.enemy.velocity = ENEMY_SPEED
+        self.enemy.velocity = ENEMY_SPEED * LEVELS[self.level]['enemy_speed']
         self.enemy_spawned = False
-        self.timer = self.config.game_timer
+        self.timer = LEVELS[self.level]['timer']
         self.elapsed = 0  # duração da partida, para o placar
         self.item_visible = [False] * len(self.npcs)  # item aparece depois de ver todas as falas do NPC
         self.item_taken = [False] * len(self.npcs)  # item foi para o HUD
+        self.item_time = [0.0] * len(self.npcs)  # quando cada item foi pego (para a animação)
         self.camera = (0, 0)
         self.step_timer = 0
         self.last_tick = None
@@ -97,8 +132,8 @@ class Game:
 
     def place_everything(self):
         # jogador começa embaixo no Salão Oval; o chefe espera atrás da mesa
-        self.character.rect.center = self.map.to_pixels((32, 27))
-        self.boss.rect.center = self.map.to_pixels((32, 23))
+        self.character.rect.center = self.map.to_pixels(self.map.start)
+        self.boss.rect.center = self.map.to_pixels(self.map.boss_spot)
         # cada NPC nasce numa sala diferente, sorteada entre as 10
         for npc, room in zip(self.npcs, random.sample(self.map.rooms, len(self.npcs))):
             npc.room = room
@@ -133,12 +168,14 @@ class Game:
         return pygame.K_v if self.language == 'PT-BR' else pygame.K_b
 
     def on_keydown(self, key):
+        if key == pygame.K_F11 and not IS_WEB:
+            pygame.display.toggle_fullscreen()
+            return
         if self.state == MENU:
             if key in (pygame.K_SPACE, pygame.K_a, pygame.K_o):
                 self.sound.play('select')
             if key == pygame.K_SPACE:
-                self.state = PLAYING
-                self.sound.play_music()
+                self.state = LEVEL_SELECT
             elif key == pygame.K_a:
                 self.state = ABOUT
             elif key == pygame.K_o:
@@ -146,16 +183,32 @@ class Game:
             elif key == pygame.K_q and not IS_WEB:  # numa aba do navegador não há o que fechar
                 self.quit()
 
+        elif self.state == LEVEL_SELECT:
+            count = len(LEVELS)
+            if key in (pygame.K_LEFT, pygame.K_a):
+                self.level = (self.level - 1) % count
+                self.sound.play('select')
+            elif key in (pygame.K_RIGHT, pygame.K_d):
+                self.level = (self.level + 1) % count
+                self.sound.play('select')
+            elif pygame.K_1 <= key < pygame.K_1 + count:
+                self.level = key - pygame.K_1
+                self.sound.play('select')
+            elif key in (pygame.K_SPACE, pygame.K_RETURN):
+                self.start_level()
+            elif key in (pygame.K_ESCAPE, self.back_key()):
+                self.state = MENU
+
         elif self.state in (ABOUT, OPTIONS):
             if key == self.back_key():
                 self.state = MENU
 
         elif self.state in (GAME_OVER, VICTORY):
-            if key == pygame.K_SPACE:  # joga de novo
+            if key == pygame.K_SPACE:  # joga de novo a mesma fase
+                self.start_level()
+            elif key == pygame.K_ESCAPE:  # volta para escolher outra fase
                 self.sound.play('select')
-                self.reset()
-                self.state = PLAYING
-                self.sound.play_music()
+                self.state = LEVEL_SELECT
 
         elif self.state == PLAYING:
             if key == pygame.K_ESCAPE:
@@ -197,9 +250,10 @@ class Game:
             if step > 0 and self.item_visible[i] and not self.item_taken[i] \
                     and self.character.rect.colliderect(npc.rect_item):
                 self.item_taken[i] = True
+                self.item_time[i] = self.time
                 self.sound.play('pickup')
                 self.fx.burst(npc.rect_item.center, (255, 220, 80), 24)
-                self.fx.fly(npc.image_item, self.to_screen(npc.rect_item).center, HUD_SLOTS[i])
+                self.fx.fly(npc.image_item, self.to_screen(npc.rect_item).center, self.slot_center(i))
 
     # ---------- atualização ----------
 
@@ -245,7 +299,7 @@ class Game:
             # som do alien: mais alto quanto mais perto; longe ainda dá para ouvir baixinho
             dist = pygame.Vector2(self.enemy.rect.center).distance_to(self.character.rect.center)
             closeness = max(0.0, 1 - dist / 700)
-            self.sound.set_alien(0.06 + 0.19 * closeness ** 1.5)
+            self.sound.set_alien(0.12 + 0.38 * closeness ** 1.5)  # arquivo tem metade do pico de antes
 
         for i, npc in enumerate(self.npcs):
             if not self.item_visible[i] and self.talking is npc and npc.finished(self.language) and \
@@ -303,9 +357,10 @@ class Game:
         self.sound.set_alien(0)
         self.sound.play('victory')
         self.fx.flash((255, 230, 120), 0.6)
-        self.new_record = self.best_time is None or self.elapsed < self.best_time
+        best = self.best_times.get(self.level)
+        self.new_record = best is None or self.elapsed < best
         if self.new_record:
-            self.best_time = self.elapsed
+            self.best_times[self.level] = self.elapsed
 
     def game_over(self):
         self.state = GAME_OVER
@@ -332,7 +387,37 @@ class Game:
 
     # ---------- desenho ----------
 
+    @staticmethod
+    def logical_size(page_size):
+        # maior escala inteira que ainda deixa pelo menos 512 de altura; a largura sai da proporção
+        mw, mh = pygame.display.get_desktop_sizes()[0]
+        scale = max(1, mh // page_size[1])
+        return max(page_size[0], mw // scale), max(page_size[1], mh // scale)
+
+    def page_origin(self):
+        sw, sh = self.screen.get_size()
+        pw, ph = self.page.get_size()
+        return (sw - pw) // 2, (sh - ph) // 2
+
     def draw(self):
+        if self.state == PLAYING:
+            self.draw_world()
+        else:
+            # desenha a tela na página 512x512 e centraliza, pintando as sobras com a cor do fundo
+            ox, oy = self.page_origin()  # calculado antes de trocar self.screen pela página
+            screen = self.screen
+            self.screen = self.page
+            self.draw_page()
+            mouse = pygame.mouse.get_pos()
+            self.menu.mouse_collision((mouse[0] - ox, mouse[1] - oy))
+            self.screen = screen
+            self.screen.fill(self.page.get_at((0, self.page.get_height() - 1)))
+            self.screen.blit(self.page, (ox, oy))
+        self.fx.draw_flash(self.screen)
+        pygame.mouse.set_visible(self.state != PLAYING)
+        pygame.display.flip()
+
+    def draw_page(self):
         if self.state == MENU:
             self.menu.draw(self.font_menu, self.config.black, self.language)
         elif self.state == ABOUT:
@@ -344,14 +429,8 @@ class Game:
             self.draw_score(230, self.config.black)
         elif self.state == VICTORY:
             self.draw_victory()
-        else:
-            self.draw_world()
-        self.fx.draw_flash(self.screen)
-
-        pygame.mouse.set_visible(self.state != PLAYING)
-        if self.state != PLAYING:
-            self.menu.mouse_collision(pygame.mouse.get_pos())
-        pygame.display.flip()
+        elif self.state == LEVEL_SELECT:
+            self.draw_level_select()
 
     def to_screen(self, rect):
         # converte posição no mapa para posição na tela
@@ -394,10 +473,7 @@ class Game:
                 self.draw_text('Pegar (E)' if self.language == 'PT-BR' else 'Take (E)', self.to_screen(npc.rect_item).midtop)
 
         # HUD (fica parado na tela)
-        self.hud.draw_lines(self.screen)
-        for i, npc in enumerate(self.npcs):
-            if self.item_taken[i]:
-                self.screen.blit(npc.image_item, npc.image_item.get_rect(center=HUD_SLOTS[i]))
+        self.draw_inventory()
         self.fx.draw_flying(self.screen)
         self.draw_timer()
         self.draw_stamina()
@@ -434,6 +510,53 @@ class Game:
             color = (80, 200, 255) if c.stamina > 0.3 else (255, 180, 40)
         pygame.draw.rect(self.screen, color, (x, y, round(w * c.stamina), h))
         pygame.draw.rect(self.screen, self.config.white, (x, y, w, h), 1)
+
+    def inventory_panel(self):
+        # painel no meio da parte de baixo da tela, qualquer que seja o tamanho dela
+        sw, sh = self.screen.get_size()
+        return pygame.Rect(sw // 2 - 74, sh - 62, 148, 58)
+
+    def slot_center(self, i):
+        panel = self.inventory_panel()
+        return panel.centerx + (i - 1) * SLOT_GAP, panel.y + 36
+
+    def draw_inventory(self):
+        pt = self.language == 'PT-BR'
+        panel = self.inventory_panel()
+        # painel escuro com cantos arredondados e borda clara
+        pygame.draw.rect(self.screen, (18, 18, 26), panel, border_radius=8)
+        pygame.draw.rect(self.screen, (150, 150, 170), panel, 1, border_radius=8)
+        count = sum(self.item_taken)
+        complete = count == len(self.npcs)
+        title = f'{"Itens" if pt else "Items"} {count}/{len(self.npcs)}'
+        color = (255, 220, 80) if complete else (200, 200, 215)
+        label = self.font_timer.render(title, True, color)
+        self.screen.blit(label, label.get_rect(midtop=(panel.centerx, panel.y + 3)))
+
+        for i, npc in enumerate(self.npcs):
+            slot = pygame.Rect(0, 0, SLOT_SIZE, SLOT_SIZE)
+            slot.center = self.slot_center(i)
+            age = self.time - self.item_time[i] - FLY_TIME  # tempo desde que o item chegou no espaço
+            arrived = self.item_taken[i] and age >= 0
+            if arrived:
+                # fundo dourado que brilha suave; mais forte logo que o item chega
+                glow = 0.5 + 0.5 * math.sin(self.time * 3 + i)
+                flash = max(0.0, 1 - age / 0.4)
+                base = (60 + int(30 * glow + 80 * flash), 48 + int(20 * glow + 70 * flash), 20)
+                pygame.draw.rect(self.screen, base, slot, border_radius=6)
+                pygame.draw.rect(self.screen, (255, 210, 90), slot, 2, border_radius=6)
+                # pulinho ao chegar: cresce e volta ao tamanho normal
+                scale = 1 + 0.45 * math.exp(-age * 8) * math.cos(age * 20)
+                img = npc.image_item if abs(scale - 1) < 0.01 else pygame.transform.rotozoom(npc.image_item, 0, scale)
+                self.screen.blit(img, img.get_rect(center=slot.center))
+            else:
+                pygame.draw.rect(self.screen, (34, 34, 46), slot, border_radius=6)
+                pygame.draw.rect(self.screen, (80, 80, 100), slot, 1, border_radius=6)
+                self.screen.blit(self.silhouettes[i], self.silhouettes[i].get_rect(center=slot.center))
+
+        if complete:  # todos os itens: o painel ganha uma borda dourada pulsando
+            pulse = int(2 + math.sin(self.time * 6) * 1.5)
+            pygame.draw.rect(self.screen, (255, 210, 90), panel.inflate(pulse * 2, pulse * 2), 2, border_radius=10)
 
     def draw_timer(self):
         # relógio no canto com caixa escura atrás, para ler sobre qualquer textura.
@@ -500,6 +623,39 @@ class Game:
         pygame.draw.polygon(self.screen, color, points)
         pygame.draw.polygon(self.screen, self.config.black, points, 1)
 
+    def draw_level_select(self):
+        pt = self.language == 'PT-BR'
+        lang = 'PT-BR' if pt else 'EN-US'
+        sw, sh = self.screen.get_size()
+        self.screen.fill((255, 255, 255))
+        black = self.config.black
+        title = self.font_menu.render('Escolha a fase' if pt else 'Choose a level', True, black)
+        self.screen.blit(title, title.get_rect(center=(sw // 2, 90)))
+
+        card_w, card_h, gap = 150, 170, 12
+        left = (sw - (card_w * len(LEVELS) + gap * (len(LEVELS) - 1))) // 2
+        for i, level in enumerate(LEVELS):
+            card = pygame.Rect(left + i * (card_w + gap), 160, card_w, card_h)
+            selected = i == self.level
+            if selected:  # a fase escolhida sobe um pouco e balança
+                card.y -= 6 + round(2 * math.sin(self.time * 5))
+            pygame.draw.rect(self.screen, (240, 240, 245) if selected else (255, 255, 255), card)
+            pygame.draw.rect(self.screen, black, card, 3 if selected else 1)
+            # prévia do mapa da fase
+            preview = pygame.transform.smoothscale(self.maps[i].minimap, (card_w - 14, (card_w - 14) * 3 // 4))
+            self.screen.blit(preview, preview.get_rect(midtop=(card.centerx, card.y + 7)))
+            name = self.font_menu_small.render(f'{i + 1}. {level["name"][lang]}', True, black)
+            self.screen.blit(name, name.get_rect(center=(card.centerx, card.y + 125)))
+            best = self.best_times.get(i)
+            info = (('Recorde: ' if pt else 'Best: ') + self.format_time(best)) if best is not None else '--:--'
+            label = self.font.render(info, True, (90, 90, 90))
+            self.screen.blit(label, label.get_rect(center=(card.centerx, card.y + 150)))
+
+        hint = ('Setas ou 1-3 escolhem  ·  Espaço joga  ·  Esc volta' if pt
+                else 'Arrows or 1-3 to choose  ·  Space to play  ·  Esc to go back')
+        label = self.font.render(hint, True, black)
+        self.screen.blit(label, label.get_rect(center=(sw // 2, 390)))
+
     def format_time(self, seconds):
         return f'{int(seconds // 60)}:{int(seconds % 60):02d}'
 
@@ -511,8 +667,9 @@ class Game:
             ('Tempo: ' if pt else 'Time: ') + self.format_time(self.elapsed),
             ('Itens: ' if pt else 'Items: ') + f'{items}/{len(self.npcs)}',
         ]
-        if self.best_time is not None:
-            lines.append(('Melhor tempo: ' if pt else 'Best time: ') + self.format_time(self.best_time))
+        best = self.best_times.get(self.level)
+        if best is not None:
+            lines.append(('Melhor tempo: ' if pt else 'Best time: ') + self.format_time(best))
         cx = self.screen.get_width() // 2
         for k, text in enumerate(lines):
             label = self.font_menu_small.render(text, True, color)
@@ -537,7 +694,8 @@ class Game:
             rec = self.font_menu_small.render('Novo recorde!' if pt else 'New record!', True, (120, 255, 120))
             if int(self.time * 3) % 2:
                 self.screen.blit(rec, rec.get_rect(center=(cx, 310)))
-        hint = self.font.render('Aperte espaço para jogar de novo' if pt else 'Press space to play again', True, self.config.white)
+        hint = self.font.render('Espaço joga de novo  ·  Esc escolhe outra fase' if pt
+                                else 'Space to play again  ·  Esc to choose another level', True, self.config.white)
         rect = hint.get_rect(center=(cx, 380))
         self.screen.blit(hint, rect)
         pygame.draw.rect(self.screen, self.config.white, rect.inflate(10, 6), 1)

@@ -57,7 +57,8 @@ class Sound:
             return
         if not getattr(self, 'alien_channel', None) or not self.alien_channel.get_busy():
             self.alien_channel = effect.play(loops=-1)
-        if self.alien_channel:
+        # só muda o volume quando a diferença é perceptível: mudar todo quadro gera estalos
+        if self.alien_channel and abs(self.alien_channel.get_volume() - volume) > 0.02:
             self.alien_channel.set_volume(volume)
 
     def stop_music(self):

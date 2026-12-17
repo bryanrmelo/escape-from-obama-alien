@@ -9,6 +9,8 @@ WIDTH, HEIGHT = 64, 48  # tamanho do mapa em blocos (2048x1536 px)
 # Tilelist1.png é uma grade de blocos de 128x128 px separados por 2 px
 TILESET = 'map/Tilelists/Tilelist1.png'
 BLOCK, STEP, OFFSET = 128, 130, 2
+INNER_MARGIN = 16
+INNER = BLOCK - 2 * INNER_MARGIN  # 96: múltiplo de TILE
 FLOORS = {  # tipo de chão -> (coluna, linha) do bloco no tileset
     'madeira': (1, 0),
     'madeira_escura': (0, 0),
@@ -66,35 +68,52 @@ class Room:
         self.floor = floor
 
 
+def make_shape(shape, center):
+    # transforma a descrição da fase (levels.py) no conjunto de blocos da sala
+    kind, *args = shape
+    cx, cy = center
+    if kind == 'rect':
+        return rect_shape(cx, cy, *args)
+    if kind == 'ellipse':
+        return ellipse_shape(cx, cy, *args)
+    if kind == 'l':
+        return l_shape(cx, cy, *args)
+    if kind == 'cross':
+        return cross_shape(cx, cy, *args)
+    if kind == 'diamond':
+        return diamond_shape(cx, cy, *args)
+    if kind == 't':
+        return t_shape(cx, cy, *args)
+    if kind == 'pillars':
+        return rect_shape(cx, cy, *args) - pillars(cx, cy)
+    raise ValueError(f'forma desconhecida: {kind}')
+
+
 class Map:
-    def __init__(self, config):
+    def __init__(self, config, level):
         self.floor = {}  # bloco (x, y) -> tipo de chão; o que não está aqui é parede/vazio
 
-        # Salão Oval no centro e 10 salas em volta
-        self.oval = Room('Salão Oval', ellipse_shape(32, 24, 9, 5), (32, 24), 'tapete')
-        self.rooms = [
-            Room('Biblioteca', rect_shape(8, 6, 10, 7), (8, 6), 'madeira'),
-            Room('Sala do Gabinete', l_shape(22, 5, 10, 7, 'se'), (22, 5), 'madeira_escura'),
-            Room('Sala de Situação', cross_shape(42, 7, 4, 3), (42, 7), 'metal'),
-            Room('Sala Leste', ellipse_shape(56, 7, 4, 4), (56, 7), 'madeira'),
-            Room('Sala de Imprensa', diamond_shape(57, 24, 5), (57, 24), 'madeira'),
-            Room('Salão de Jantar', rect_shape(56, 40, 11, 7) - pillars(56, 40), (56, 40), 'madeira_escura'),
-            Room('Cozinha', t_shape(42, 41, 11, 3, 6), (42, 41), 'grade'),
-            Room('Sala Azul', ellipse_shape(22, 41, 5, 3), (22, 41), 'metal'),
-            Room('Sala Verde', l_shape(8, 40, 10, 7, 'nw'), (8, 40), 'madeira'),
-            Room('Rotunda', cross_shape(7, 24, 4, 3), (7, 24), 'grade'),
-        ]
+        # Salão Oval e as 10 salas da fase
+        ox, oy = level['oval']
+        self.oval = Room('Salão Oval', ellipse_shape(ox, oy, 9, 5), (ox, oy), 'tapete')
+        self.rooms = [Room(name, make_shape(shape, center), center, floor)
+                      for name, shape, center, floor in level['rooms']]
         for room in [self.oval] + self.rooms:
             for cell in room.cells:
                 self.floor[cell] = room.floor
 
-        # corredores: um anel ligando as salas vizinhas e 4 corredores até o Salão Oval
-        for a, b in zip(self.rooms, self.rooms[1:] + self.rooms[:1]):
-            self.carve_corridor(a.center, b.center)
-        for i in (1, 4, 6, 9):
-            self.carve_corridor(self.rooms[i].center, self.oval.center)
-        for cell in pillars(56, 40):  # os corredores não podem apagar as colunas
-            self.floor.pop(cell, None)
+        for a, b in level['links']:
+            end = self.oval.center if b == 'oval' else self.rooms[b].center
+            self.carve_corridor(self.rooms[a].center, end)
+        # os corredores não podem apagar as colunas
+        for _, shape, center, _ in level['rooms']:
+            if shape[0] == 'pillars':
+                for cell in pillars(*center):
+                    self.floor.pop(cell, None)
+
+        # onde o jogador começa e onde o chefe aparece, relativo ao Salão Oval
+        self.start = (ox, oy + 3)
+        self.boss_spot = (ox, oy - 1)
 
         self.surface = self.render()
         self.minimap = self.render_minimap()
@@ -113,19 +132,22 @@ class Map:
     # ---------- desenho (feito uma vez só numa superfície grande) ----------
 
     def render(self):
-        sheet = pygame.image.load(TILESET).convert()
-        blocks = {name: sheet.subsurface((OFFSET + c * STEP, OFFSET + r * STEP, BLOCK, BLOCK))
+        sheet = pygame.image.load(TILESET).convert_alpha()
+        # cada bloco de 128 px tem uma moldura escura desenhada nas bordas; usa só o miolo
+        # (96 px, sem 16 px de cada lado), que repete sem emenda a cada 3 blocos do mapa
+        blocks = {name: sheet.subsurface((OFFSET + c * STEP + INNER_MARGIN, OFFSET + r * STEP + INNER_MARGIN,
+                                          INNER, INNER))
                   for name, (c, r) in FLOORS.items()}
 
-        surface = pygame.Surface((WIDTH * TILE, HEIGHT * TILE))
+        surface = pygame.Surface((WIDTH * TILE, HEIGHT * TILE)).convert()
         surface.fill((10, 10, 14))
         for (x, y), kind in self.floor.items():
             rect = pygame.Rect(x * TILE, y * TILE, TILE, TILE)
             if kind == 'tapete':
                 surface.fill((28, 44, 92), rect)
             else:
-                # recorta o pedaço do bloco de 128 px que corresponde a esta posição, para o padrão continuar
-                piece = ((x * TILE) % BLOCK, (y * TILE) % BLOCK, TILE, TILE)
+                # recorta o pedaço do miolo que corresponde a esta posição, para o padrão continuar
+                piece = ((x * TILE) % INNER, (y * TILE) % INNER, TILE, TILE)
                 surface.blit(blocks[kind], rect, piece)
 
         # paredes: blocos vazios encostados em algum chão
@@ -140,6 +162,9 @@ class Map:
                     pygame.draw.rect(surface, (50, 46, 44), rect, 1)
 
         self.draw_oval_office(surface)
+        # garante alfa 255 em todo o mapa. No macOS a tela tem canal alfa; com alfa 0 no chão,
+        # os sprites desenhados por cima ficavam com uma caixa preta em volta
+        surface.fill((0, 0, 0, 255), special_flags=pygame.BLEND_RGBA_MAX)
         return surface
 
     def draw_oval_office(self, surface):
