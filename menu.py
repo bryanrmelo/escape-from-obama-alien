@@ -2,8 +2,8 @@ import pygame
 import time
 
 class Menu:
-    def __init__(self):
-        self.screen = pygame.display.set_mode((512, 512))
+    def __init__(self, screen):
+        self.screen = screen  # usa a tela criada pelo Game em vez de criar outra
         self.white_cyan = False
         self.cyan_blue = False
         self.blue_pink = False

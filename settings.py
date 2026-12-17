@@ -9,7 +9,7 @@ class Settings():
         self.menu_screen_width = 512
         self.menu_screen_height = 512
         self.menu_background_color = (255, 255, 255)
-        self.game_timer = 60
+        self.game_timer = 10
         self.language = 'PT-BR'
         self.menu = [True]
         self.fullscreen = [False]

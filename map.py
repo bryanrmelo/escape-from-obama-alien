@@ -1,0 +1,223 @@
+import math
+import random
+from collections import deque
+import pygame
+
+TILE = 32  # tamanho de cada bloco do mapa em pixels
+WIDTH, HEIGHT = 64, 48  # tamanho do mapa em blocos (2048x1536 px)
+
+# Tilelist1.png é uma grade de blocos de 128x128 px separados por 2 px
+TILESET = 'map/Tilelists/Tilelist1.png'
+BLOCK, STEP, OFFSET = 128, 130, 2
+FLOORS = {  # tipo de chão -> (coluna, linha) do bloco no tileset
+    'madeira': (1, 0),
+    'madeira_escura': (0, 0),
+    'escuro': (2, 2),
+    'metal': (1, 5),
+    'grade': (1, 4),
+}
+CORRIDOR_WIDTH = 3
+
+
+# ---------- formas das salas: cada função devolve o conjunto de blocos (x, y) da sala ----------
+
+def rect_shape(cx, cy, w, h):
+    return {(x, y) for x in range(cx - w // 2, cx + (w + 1) // 2) for y in range(cy - h // 2, cy + (h + 1) // 2)}
+
+
+def ellipse_shape(cx, cy, rx, ry):
+    return {(x, y) for x in range(cx - rx, cx + rx + 1) for y in range(cy - ry, cy + ry + 1)
+            if ((x - cx) / (rx + 0.5)) ** 2 + ((y - cy) / (ry + 0.5)) ** 2 <= 1}
+
+
+def l_shape(cx, cy, w, h, corner):
+    # retângulo sem um dos quatro cantos
+    cells = rect_shape(cx, cy, w, h)
+    cut_x = (lambda x: x >= cx) if corner in ('ne', 'se') else (lambda x: x < cx)
+    cut_y = (lambda y: y < cy) if corner in ('ne', 'nw') else (lambda y: y >= cy)
+    return {(x, y) for (x, y) in cells if not (cut_x(x) and cut_y(y))}
+
+
+def cross_shape(cx, cy, arm, thick):
+    return rect_shape(cx, cy, arm * 2 + 1, thick) | rect_shape(cx, cy, thick, arm * 2 + 1)
+
+
+def diamond_shape(cx, cy, r):
+    return {(x, y) for x in range(cx - r, cx + r + 1) for y in range(cy - r, cy + r + 1)
+            if abs(x - cx) + abs(y - cy) <= r}
+
+
+def t_shape(cx, cy, w, thick, stem):
+    bar = rect_shape(cx, cy - stem // 2, w, thick)
+    return bar | rect_shape(cx, cy + 1, thick, stem)
+
+
+def pillars(cx, cy):
+    # 4 blocos no meio da sala que viram colunas
+    return {(cx - 2, cy - 1), (cx + 2, cy - 1), (cx - 2, cy + 1), (cx + 2, cy + 1)}
+
+
+class Room:
+    def __init__(self, name, cells, center, floor):
+        self.name = name
+        self.cells = cells
+        self.center = center
+        self.floor = floor
+
+
+class Map:
+    def __init__(self, config):
+        self.floor = {}  # bloco (x, y) -> tipo de chão; o que não está aqui é parede/vazio
+
+        # Salão Oval no centro e 10 salas em volta
+        self.oval = Room('Salão Oval', ellipse_shape(32, 24, 9, 5), (32, 24), 'tapete')
+        self.rooms = [
+            Room('Biblioteca', rect_shape(8, 6, 10, 7), (8, 6), 'madeira'),
+            Room('Sala do Gabinete', l_shape(22, 5, 10, 7, 'se'), (22, 5), 'madeira_escura'),
+            Room('Sala de Situação', cross_shape(42, 7, 4, 3), (42, 7), 'metal'),
+            Room('Sala Leste', ellipse_shape(56, 7, 4, 4), (56, 7), 'madeira'),
+            Room('Sala de Imprensa', diamond_shape(57, 24, 5), (57, 24), 'madeira'),
+            Room('Salão de Jantar', rect_shape(56, 40, 11, 7) - pillars(56, 40), (56, 40), 'madeira_escura'),
+            Room('Cozinha', t_shape(42, 41, 11, 3, 6), (42, 41), 'grade'),
+            Room('Sala Azul', ellipse_shape(22, 41, 5, 3), (22, 41), 'metal'),
+            Room('Sala Verde', l_shape(8, 40, 10, 7, 'nw'), (8, 40), 'madeira'),
+            Room('Rotunda', cross_shape(7, 24, 4, 3), (7, 24), 'grade'),
+        ]
+        for room in [self.oval] + self.rooms:
+            for cell in room.cells:
+                self.floor[cell] = room.floor
+
+        # corredores: um anel ligando as salas vizinhas e 4 corredores até o Salão Oval
+        for a, b in zip(self.rooms, self.rooms[1:] + self.rooms[:1]):
+            self.carve_corridor(a.center, b.center)
+        for i in (1, 4, 6, 9):
+            self.carve_corridor(self.rooms[i].center, self.oval.center)
+        for cell in pillars(56, 40):  # os corredores não podem apagar as colunas
+            self.floor.pop(cell, None)
+
+        self.surface = self.render()
+
+    def carve_corridor(self, start, end):
+        # corredor em "L": primeiro na horizontal, depois na vertical
+        (x1, y1), (x2, y2) = start, end
+        half = CORRIDOR_WIDTH // 2
+        for x in range(min(x1, x2), max(x1, x2) + 1):
+            for dy in range(-half, half + 1):
+                self.floor.setdefault((x, y1 + dy), 'escuro')
+        for y in range(min(y1, y2), max(y1, y2) + 1):
+            for dx in range(-half, half + 1):
+                self.floor.setdefault((x2 + dx, y), 'escuro')
+
+    # ---------- desenho (feito uma vez só numa superfície grande) ----------
+
+    def render(self):
+        sheet = pygame.image.load(TILESET).convert()
+        blocks = {name: sheet.subsurface((OFFSET + c * STEP, OFFSET + r * STEP, BLOCK, BLOCK))
+                  for name, (c, r) in FLOORS.items()}
+
+        surface = pygame.Surface((WIDTH * TILE, HEIGHT * TILE))
+        surface.fill((10, 10, 14))
+        for (x, y), kind in self.floor.items():
+            rect = pygame.Rect(x * TILE, y * TILE, TILE, TILE)
+            if kind == 'tapete':
+                surface.fill((28, 44, 92), rect)
+            else:
+                # recorta o pedaço do bloco de 128 px que corresponde a esta posição, para o padrão continuar
+                piece = ((x * TILE) % BLOCK, (y * TILE) % BLOCK, TILE, TILE)
+                surface.blit(blocks[kind], rect, piece)
+
+        # paredes: blocos vazios encostados em algum chão
+        for x in range(WIDTH):
+            for y in range(HEIGHT):
+                if (x, y) in self.floor:
+                    continue
+                if any((x + dx, y + dy) in self.floor for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
+                    rect = pygame.Rect(x * TILE, y * TILE, TILE, TILE)
+                    surface.fill((92, 88, 84), rect)
+                    surface.fill((128, 122, 114), rect.inflate(0, -TILE + 6).move(0, -TILE // 2 + 3))
+                    pygame.draw.rect(surface, (50, 46, 44), rect, 1)
+
+        self.draw_oval_office(surface)
+        return surface
+
+    def draw_oval_office(self, surface):
+        cx, cy = self.to_pixels(self.oval.center)
+        rx, ry = 9 * TILE, 5 * TILE
+        # borda dourada do tapete
+        pygame.draw.ellipse(surface, (196, 160, 70), (cx - rx + 8, cy - ry + 8, rx * 2 - 16, ry * 2 - 16), 4)
+        # selo no centro
+        pygame.draw.circle(surface, (210, 180, 90), (cx, cy + 20), 46)
+        pygame.draw.circle(surface, (28, 44, 92), (cx, cy + 20), 40)
+        pygame.draw.circle(surface, (210, 180, 90), (cx, cy + 20), 30, 3)
+        for i in range(13):  # estrelinhas em volta do selo
+            a = i / 13 * 2 * math.pi
+            pygame.draw.circle(surface, (240, 230, 200), (cx + int(36 * math.cos(a)), cy + 20 + int(36 * math.sin(a))), 2)
+        # mesa presidencial e bandeiras atrás dela
+        desk = pygame.Rect(0, 0, 120, 40)
+        desk.center = (cx, cy - 2 * TILE - 8)
+        pygame.draw.rect(surface, (92, 56, 30), desk)
+        pygame.draw.rect(surface, (60, 36, 20), desk, 3)
+        for fx, color in ((cx - 90, (180, 30, 40)), (cx + 90, (40, 60, 150))):
+            pygame.draw.line(surface, (200, 200, 200), (fx, cy - 4 * TILE), (fx, cy - 2 * TILE), 3)
+            pygame.draw.rect(surface, color, (fx + 2, cy - 4 * TILE, 22, 14))
+
+    def draw(self, screen, camera):
+        screen.blit(self.surface, (0, 0), pygame.Rect(camera, screen.get_size()))
+
+    # ---------- utilidades ----------
+
+    @staticmethod
+    def to_pixels(cell):
+        return cell[0] * TILE + TILE // 2, cell[1] * TILE + TILE // 2
+
+    def pixel_size(self):
+        return WIDTH * TILE, HEIGHT * TILE
+
+    def blocked(self, rect):
+        # True se o retângulo encosta em algum bloco que não é chão
+        for x in range(rect.left // TILE, (rect.right - 1) // TILE + 1):
+            for y in range(rect.top // TILE, (rect.bottom - 1) // TILE + 1):
+                if (x, y) not in self.floor:
+                    return True
+        return False
+
+    @staticmethod
+    def to_cell(position):
+        return position[0] // TILE, position[1] // TILE
+
+    def find_path(self, start, goal):
+        # BFS: espalha uma "onda" a partir do início, bloco a bloco, só por chão.
+        # Como todo passo custa igual, o primeiro caminho que chega no objetivo é o mais curto.
+        came_from = {start: None}  # bloco -> de qual bloco a onda veio
+        queue = deque([start])
+        while queue:
+            cell = queue.popleft()
+            if cell == goal:
+                break
+            x, y = cell
+            for neighbor in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if neighbor in self.floor and neighbor not in came_from:
+                    came_from[neighbor] = cell
+                    queue.append(neighbor)
+        if goal not in came_from:
+            return []  # sem caminho
+        # volta do objetivo até o início seguindo o "de onde veio"
+        path = []
+        cell = goal
+        while cell is not None:
+            path.append(cell)
+            cell = came_from[cell]
+        path.reverse()
+        return path
+
+    def interior_cells(self, room):
+        # blocos da sala que não encostam em parede (bons para colocar NPCs e itens)
+        return [(x, y) for (x, y) in room.cells
+                if all((x + dx, y + dy) in self.floor for dx in (-1, 0, 1) for dy in (-1, 0, 1))]
+
+    def random_spot(self, room, avoid=None, min_distance=0):
+        cells = self.interior_cells(room)
+        if avoid is not None:
+            far = [c for c in cells if abs(c[0] - avoid[0]) + abs(c[1] - avoid[1]) >= min_distance]
+            cells = far or cells
+        return random.choice(cells)
