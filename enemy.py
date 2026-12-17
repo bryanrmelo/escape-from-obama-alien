@@ -101,11 +101,7 @@ class Enemy:
         return clear
 
     def view_range(self):
-        # ao sair da perseguição o alien fica em alerta: enxerga bem mais longe para a frente,
-        # e o alcance vai voltando ao normal até o fim da busca
-        if self.state == SEARCH and self.alert:
-            t = max(0.0, self.search_timer) / SEARCH_TIME
-            return VIEW_RANGE + (ALERT_RANGE - VIEW_RANGE) * t
+        # alcance sempre o padrão, inclusive na busca depois da perseguição
         return VIEW_RANGE
 
     def in_cone(self, vector):

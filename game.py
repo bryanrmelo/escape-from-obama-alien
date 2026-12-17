@@ -138,7 +138,7 @@ class Game:
         self.character.reset_stamina()
         self.enemy.velocity = ENEMY_SPEED * LEVELS[self.level]['enemy_speed']
         self.enemy_spawned = False
-        self.timer = LEVELS[self.level]['timer']
+        self.timer = 0  # sem contagem inicial: o alien já começa no mapa
         self.elapsed = 0  # duração da partida, para o placar
         self.item_visible = [False] * len(self.npcs)  # item aparece depois de ver todas as falas do NPC
         self.item_taken = [False] * len(self.npcs)  # item foi para o HUD
@@ -455,9 +455,11 @@ class Game:
             self.voiced += 1
 
     def spawn_enemy(self):
-        # o alienígena aparece na sala mais longe do jogador
+        # o alienígena aparece numa sala sorteada, menos a mais perto do jogador
         px, py = self.character.rect.center
-        room = max(self.map.rooms, key=lambda r: (self.map.to_pixels(r.center)[0] - px) ** 2 + (self.map.to_pixels(r.center)[1] - py) ** 2)
+        dist = lambda r: (self.map.to_pixels(r.center)[0] - px) ** 2 + (self.map.to_pixels(r.center)[1] - py) ** 2
+        rooms = sorted(self.map.rooms, key=dist)[1:] or self.map.rooms
+        room = random.choice(rooms)
         self.enemy.place(self.map.to_pixels(room.center))
         self.enemy_spawned = True
         self.sound.play('alien')
@@ -603,7 +605,6 @@ class Game:
         # HUD (fica parado na tela)
         self.draw_inventory()
         self.fx.draw_flying(self.screen)
-        self.draw_timer()
         self.draw_stamina()
         self.draw_minimap()
         self.draw_hearts()
@@ -709,7 +710,8 @@ class Game:
         enemy = self.enemy
         top = self.to_screen(enemy.rect).midtop
         age = self.time - enemy.spotted_at
-        if enemy.state == CHASE and age < 1.0:
+        if enemy.state == CHASE:
+            # "!" durante toda a perseguição; o pulo só acontece logo que te avista
             text, color = '!', (255, 60, 60)
             jump = round(-8 * max(0.0, 1 - age * 4))
         elif enemy.state == SEARCH:
@@ -938,24 +940,6 @@ class Game:
             self.screen.blit(pygame.transform.flip(glow, False, True), (0, h - radius))
             self.screen.blit(pygame.transform.flip(glow, True, True), (w - radius, h - radius))
 
-        # seta na borda da tela apontando para o alien quando ele está fora da visão
-        on_screen = self.to_screen(self.enemy.rect)
-        if self.screen.get_rect().colliderect(on_screen):
-            return
-        center = pygame.Vector2(self.screen.get_rect().center)
-        direction = pygame.Vector2(on_screen.center) - center
-        if direction.length() == 0:
-            return
-        direction = direction.normalize()
-        # empurra o ponto até a borda (com margem de 20 px)
-        half_w, half_h = center.x - 20, center.y - 20
-        t = min(half_w / abs(direction.x) if direction.x else 1e9, half_h / abs(direction.y) if direction.y else 1e9)
-        tip = center + direction * t
-        side = direction.rotate(90)
-        color = (255, 60, 60) if int(self.time * 4) % 2 else (255, 150, 150)
-        points = [tip + direction * 8, tip - direction * 6 + side * 7, tip - direction * 6 - side * 7]
-        pygame.draw.polygon(self.screen, color, points)
-        pygame.draw.polygon(self.screen, self.config.black, points, 1)
 
     def draw_level_select(self):
         pt = self.language == 'PT-BR'
