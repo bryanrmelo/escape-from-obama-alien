@@ -6,8 +6,8 @@ curto ou mais longo, e um contador limita quantas cópias tocam ao mesmo tempo.
 Cada personagem tem um tom base e cada letra desloca o tom alguns semitons.
 """
 import array
-import wave
 import pygame
+from sound import sound_path
 
 MAX_OVERLAP = 2  # cópias do blip tocando ao mesmo tempo (o contador do PlayCounted)
 SEMITONE_RANGE = range(-12, 13)  # tons pré-calculados
@@ -22,7 +22,7 @@ def semitones(n):
 
 
 class Voice:
-    def __init__(self, path='sounds/voice.wav', volume=0.5):
+    def __init__(self, path=None, volume=0.5):
         self.blips = {}  # semitom -> pygame.mixer.Sound já reamostrado
         self.channels = []
         try:
@@ -30,14 +30,18 @@ class Voice:
             if not mix:
                 return
             rate, size, out_channels = mix
-            with wave.open(path, 'rb') as w:
-                src_rate = w.getframerate()
-                src = array.array('h', w.readframes(w.getnframes()))
+            if size != -16:
+                return
+            # carrega pelo próprio pygame (funciona com .wav e .ogg) e pega as amostras cruas,
+            # já no formato do mixer: 16 bits, com os canais intercalados. Fica só com o 1º canal
+            raw = array.array('h', pygame.mixer.Sound(path or sound_path('voice')).get_raw())
+            src = raw[::out_channels]
+            src_rate = rate
             for n in SEMITONE_RANGE:
                 # reamostragem: pitch > 1 lê a amostra mais rápido (mais agudo e mais curto)
                 step = semitones(n) * src_rate / rate
                 self.blips[n] = self.make_sound(src, step, size, out_channels, volume)
-        except (pygame.error, OSError, wave.Error, ValueError):
+        except (pygame.error, OSError, ValueError):
             self.blips = {}
 
     @staticmethod

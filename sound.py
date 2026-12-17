@@ -2,6 +2,12 @@ import os
 import pygame
 
 # efeitos gerados por tools/gen_sounds.py
+def sound_path(name):
+    # no navegador o pygbag só aceita OGG: o deploy converte os .wav para .ogg (ver pages.yml)
+    ogg = f'sounds/{name}.ogg'
+    return ogg if os.path.exists(ogg) else f'sounds/{name}.wav'
+
+
 EFFECTS = ('step', 'talk', 'pickup', 'alien', 'boss', 'game_over', 'tick', 'select', 'alien_loop', 'victory')
 
 
@@ -16,7 +22,7 @@ class Sound:
             if not pygame.mixer.get_init():
                 pygame.mixer.init()
             for name in EFFECTS:
-                self.effects[name] = pygame.mixer.Sound(f'sounds/{name}.wav')
+                self.effects[name] = pygame.mixer.Sound(sound_path(name))
                 self.effects[name].set_volume(self.volume)
             self.effects['alien_loop'].set_volume(1.0)  # o volume dele é controlado pela distância
         except pygame.error:
@@ -31,7 +37,7 @@ class Sound:
         # no computador usa a música original; na versão web (sem a pasta musics) usa o loop curto
         if self.music_playing or not self.effects:
             return
-        path = 'musics/01.wav' if os.path.exists('musics/01.wav') else 'sounds/music.wav'
+        path = 'musics/01.wav' if os.path.exists('musics/01.wav') else sound_path('music')
         try:
             pygame.mixer.music.load(path)
             pygame.mixer.music.set_volume(self.volume * 0.6)

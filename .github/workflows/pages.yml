@@ -35,6 +35,16 @@ jobs:
           rsync -a --exclude .git --exclude .github --exclude staging --exclude musics \
                 --exclude Docs --exclude '*.psd' --exclude .DS_Store ./ staging/escape/
 
+      # o pygbag recusa .wav no navegador: converte os efeitos para .ogg e tira os .wav
+      - name: Converter sons para OGG
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          for f in staging/escape/sounds/*.wav; do
+            ffmpeg -loglevel error -y -i "$f" -c:a libvorbis -q:a 4 "${f%.wav}.ogg"
+            rm "$f"
+          done
+          rm -rf staging/escape/tools
+
       - name: Gerar build web
         run: python -m pygbag --build staging/escape
 
