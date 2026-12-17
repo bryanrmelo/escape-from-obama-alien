@@ -8,7 +8,7 @@ def sound_path(name):
     return ogg if os.path.exists(ogg) else f'sounds/{name}.wav'
 
 
-EFFECTS = ('step', 'talk', 'pickup', 'alien', 'boss', 'game_over', 'tick', 'select', 'alien_loop', 'victory')
+EFFECTS = ('step', 'talk', 'pickup', 'alien', 'boss', 'game_over', 'tick', 'select', 'alien_loop', 'victory', 'attack', 'hurt', 'spot', 'suspect')
 
 
 class Sound:
@@ -43,15 +43,41 @@ class Sound:
             pygame.mixer.music.set_volume(self.volume * 0.6)
             pygame.mixer.music.play(loops=-1)
             self.music_playing = True
+            self.chase_mix = 0.0
         except pygame.error:
             pass
+
+    # ---------- mixagem da perseguição ----------
+    # Fora da perseguição toca a música de fundo; durante ela, a música some e entra o som do alien.
+    # chase_mix vai de 0 (música) a 1 (alien) aos poucos: entra rápido e sai devagar.
+
+    FADE_IN = 0.8  # segundos para o som do alien entrar
+    FADE_OUT = 2.0  # segundos para ele sair e a música voltar
+
+    def update_mix(self, dt, chasing, alien_level):
+        target = 1.0 if chasing else 0.0
+        rate = dt / (self.FADE_IN if chasing else self.FADE_OUT)
+        mix = getattr(self, 'chase_mix', 0.0)
+        mix = min(target, mix + rate) if mix < target else max(target, mix - rate)
+        self.chase_mix = mix
+        # curva suave (ease in/out), para o fade não soar "em degraus"
+        smooth = mix * mix * (3 - 2 * mix)
+        if self.music_playing:
+            music = self.volume * 0.6 * (1 - smooth)
+            if abs(pygame.mixer.music.get_volume() - music) > 0.01:
+                pygame.mixer.music.set_volume(music)
+        self.set_alien(alien_level * smooth)
+
+    def reset_mix(self):
+        self.chase_mix = 0.0
+        self.set_alien(0)
 
     def set_alien(self, volume):
         # loop do alien; volume 0 para parar
         effect = self.effects.get('alien_loop')
         if not effect:
             return
-        if volume <= 0:
+        if volume <= 0.005:
             effect.stop()
             self.alien_channel = None
             return

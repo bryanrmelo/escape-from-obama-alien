@@ -112,6 +112,21 @@ def main():
         fanfare += mix(tone(note, note, dur, vol=0.22), tone(note / 2, note / 2, dur, sine, 0.15))
     save('victory.wav', fanfare)
 
+    # ataque do alien: chiado rápido (garra cortando o ar) + rosnado curto
+    swipe = [random.uniform(-1, 1) * 0.5 * math.sin(math.pi * i / int(RATE * 0.12)) for i in range(int(RATE * 0.12))]
+    roar = tone(260, 120, 0.25, square, 0.3, release=0.6)
+    save('attack.wav', mix(swipe, [0] * int(RATE * 0.05) + roar))
+
+    # dano no jogador: impacto grave + nota descendo
+    thump = [s * (1 - i / 3000) for i, s in enumerate(tone(140, 50, 0.15, sine, 0.8, release=0.9))]
+    save('hurt.wav', mix(thump, tone(520, 260, 0.22, square, 0.2), noise(0.08, 0.25)))
+
+    # alien te avistou: dois bipes agudos subindo, de alerta
+    save('spot.wav', tone(700, 1100, 0.08, square, 0.25) + [0] * int(RATE * 0.03) + tone(1100, 1600, 0.14, square, 0.25))
+
+    # alien desconfiou: "hm?" grave que sobe no fim
+    save('suspect.wav', tone(220, 200, 0.12, square, 0.18, attack=0.05) + tone(260, 420, 0.16, square, 0.2))
+
     # tique do relógio nos últimos segundos
     save('tick.wav', tone(1500, 1500, 0.03, sine, 0.25, release=0.7))
 

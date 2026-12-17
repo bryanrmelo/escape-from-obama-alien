@@ -14,95 +14,84 @@ class Menu:
         self.g = 255
         self.b = 255
 
+    # textos do menu principal por idioma (o de cima é o título)
+    MAIN_MENU = {
+        'PT-BR': ['Escape from Obama`s Alien', 'Jogar (Espaço)', 'Sobre (A)', 'Opções (O)', 'Sair do jogo (Q)'],
+        'EN-US': ['Escape from Obama`s Alien', 'Play (Space)', 'About (A)', 'Options (O)', 'Quit game (Q)'],
+    }
+
     def draw(self, font, black, language):
-        if language == 'PT-BR':
-            self.screen.fill((255, 255, 255))
-            self.screen.blit(font.render('Escape from Obama`s Alien', True, black), [128, 100])
-            self.screen.blit(font.render('Jogar (Espaço)', True, black), [128, 195])
-            self.screen.blit(font.render('Sobre (A)', True, black), [128, 230])
-            self.screen.blit(font.render('Opções (O)', True, black), [128, 260])
-            self.screen.blit(font.render('Sair do jogo (Q)' , True, black), [128, 290])
+        # layout calculado: título e botões centralizados, botões da mesma largura e altura,
+        # com o mesmo espaço entre eles e o texto centralizado dentro de cada caixa
+        title, *items = self.MAIN_MENU.get(language, self.MAIN_MENU['PT-BR'])
+        self.screen.fill((255, 255, 255))
+        cx = self.screen.get_width() // 2
 
-            pygame.draw.line(self.screen, black, (110, 130), (110, 90))  # linha vertical da esquerda (frase 1 PT)
-            pygame.draw.line(self.screen, black, (410, 90), (410, 130))  # linha vertical da direita (frase 1 PT)
-            pygame.draw.line(self.screen, black, (110, 90), (410, 90))  # linha horizontal de cima (frase 1 PT)
-            pygame.draw.line(self.screen, black, (110, 130), (410, 130))  # linha horizontal de baixo (frase 1 PT)
+        label = font.render(title, True, black)
+        box = label.get_rect(center=(cx, 130)).inflate(40, 24)
+        pygame.draw.rect(self.screen, black, box, 2)
+        self.screen.blit(label, label.get_rect(center=box.center))
 
-            pygame.draw.line(self.screen, black, (110, 190), (110, 320))  # linha vertical da esquerda (frase 2-5 PT)
-            pygame.draw.line(self.screen, black, (285, 190), (285, 320))  # linha vertical da direita (frase 2-5 PT)
+        labels = [font.render(text, True, black) for text in items]
+        width = max(l.get_width() for l in labels) + 48
+        height, gap = 38, 12
+        top = 220
+        for k, label in enumerate(labels):
+            button = pygame.Rect(0, 0, width, height)
+            button.midtop = (cx, top + k * (height + gap))
+            pygame.draw.rect(self.screen, black, button, 1)
+            self.screen.blit(label, label.get_rect(center=button.center))
 
-            pygame.draw.line(self.screen, black, (110, 190), (285, 190))  # linha horizontal de cima (frase 2 PT)
-            pygame.draw.line(self.screen, black, (110, 225), (285, 225))  # linha horizontal de baixo (frase 2 PT)
-            pygame.draw.line(self.screen, black, (110, 255), (285, 255))  # linha horizontal de baixo (frase 3 PT)
-            pygame.draw.line(self.screen, black, (110, 285), (285, 285))  # linha horizontal de baixo (frase 4 PT)
-            pygame.draw.line(self.screen, black, (110, 320), (285, 320))  # linha horizontal de baixo (frase 5 PT)
-        if language == 'EN-US':
-            self.screen.fill((255, 255, 255))
-            self.screen.blit(font.render('Escape from Obama`s Alien', True, black), [128, 100])  # (frase 1 EN)
-            self.screen.blit(font.render('Play (Space)', True, black), [128, 200])  # (frase 2 EN)
-            self.screen.blit(font.render('About (A)', True, black), [128, 230])  # (frase 3 EN)
-            self.screen.blit(font.render('Options (O)', True, black), [128, 260])  # (frase 4 EN)
-            self.screen.blit(font.render('Quit game (Q)' , True, black), [128, 290])  # (frase 5 EN)
-
-            pygame.draw.line(self.screen, black, (110, 130), (110, 90))  # linha vertical da esquerda (frase 1 EN)
-            pygame.draw.line(self.screen, black, (410, 90), (410, 130))  # linha vertical da direita (frase 1 EN)
-            pygame.draw.line(self.screen, black, (110, 90), (410, 90))  # linha horizontal de cima (frase 1 EN)
-            pygame.draw.line(self.screen, black, (110, 130), (410, 130))  # linha horizontal de baixo (frase 1 EN)
-
-            pygame.draw.line(self.screen, black, (110, 190), (110, 320))  # linha vertical da esquerda (frase 2-5 EN)
-            pygame.draw.line(self.screen, black, (270, 190), (270, 320))  # linha vertical da direita (frase 2-5 EN)
-
-            pygame.draw.line(self.screen, black, (110, 190), (270, 190))  # linha horizontal de cima (frase 2 EN)
-            pygame.draw.line(self.screen, black, (110, 225), (270, 225))  # linha horizontal de baixo (frase 2 EN)
-            pygame.draw.line(self.screen, black, (110, 255), (270, 255))  # linha horizontal de baixo (frase 3 EN)
-            pygame.draw.line(self.screen, black, (110, 285), (270, 285))  # linha horizontal de baixo (frase 4 EN)
-            pygame.draw.line(self.screen, black, (110, 320), (270, 320))  # linha horizontal de baixo (frase 5 EN)
-
-        if language == 'ES':
-            self.screen.fill(255, 255, 255)
-            self.screen.blit(font.render('Escape from Obama`s Alein', True, black) [128, 100])
-            self.screen.blit(font.render('Juegar (E'))
-
+    # telas "Sobre" e "Opções": título, linhas de informação e botão de voltar
+    ABOUT = {
+        'PT-BR': ('Sobre', [('Créditos', 'Bryan e Marcella'), ('Data', '17/12/26'), ('Versão', '0.02')], 'Voltar (V)'),
+        'EN-US': ('About', [('Credits', 'Bryan and Marcella'), ('Date', '12/17/26'), ('Version', '0.02')], 'Back (B)'),
+    }
+    OPTIONS = {
+        'PT-BR': ('Opções', [('Idioma', 'PT-BR'), ('Resolução', 'do monitor'), ('Tela cheia', 'F11')], 'Voltar (V)'),
+        'EN-US': ('Options', [('Language', 'EN-US'), ('Resolution', 'monitor'), ('Fullscreen', 'F11')], 'Back (B)'),
+    }
 
     def draw_about(self, font, font_menu_small, black, language):
-        if language == 'PT-BR':
-            self.screen.fill((255, 255, 255))
-            self.screen.blit(font.render('Sobre', True, black), [225, 100])
-            self.screen.blit(font_menu_small.render('Créditos:', True, black), [128, 170])
-            self.screen.blit(font_menu_small.render('Bryan e Marcella', True, black), [128, 210])
-            self.screen.blit(font_menu_small.render('Data: 17/12/26', True, black), [128, 230])
-            self.screen.blit(font.render('Versão: 0.02', True, black), [205, 450])
-            self.screen.blit(font_menu_small.render('Voltar (V)', True, black), [220, 400])
-        if language == 'EN-US':
-            self.screen.fill((255, 255, 255))
-            self.screen.blit(font.render('About', True, black), [225, 100])
-            self.screen.blit(font_menu_small.render('Credits:' , True, black), [128, 170])
-            self.screen.blit(font_menu_small.render('Bryan and Marcella', True, black), [128, 210])
-            self.screen.blit(font_menu_small.render('Date: 12/17/26', True, black), [128, 230])
-            self.screen.blit(font.render('Back (B)', True, black), [220, 400])
-            self.screen.blit(font.render('Version: 0.02', True, black), [205, 450])
+        self.draw_info_page(self.ABOUT.get(language, self.ABOUT['PT-BR']), font, font_menu_small, black)
 
     def draw_options(self, font, font_menu_small, black, language):
+        self.draw_info_page(self.OPTIONS.get(language, self.OPTIONS['PT-BR']), font, font_menu_small, black)
 
-        if language == 'PT-BR':
-            self.screen.fill((255, 255, 255))
-            self.screen.blit(font.render('Opções', True, black), [225, 100])
+    def draw_info_page(self, page, font, font_small, black):
+        # mesmo padrão do menu principal: título na caixa no alto, conteúdo centralizado
+        # e um botão no fim, tudo com espaçamento calculado
+        title, rows, back = page
+        self.screen.fill((255, 255, 255))
+        cx = self.screen.get_width() // 2
 
-            self.language_rect = pygame.draw.rect(self.screen, [255, 255, 255], [120, 200, 115, 22], 1)
-            self.screen.blit(font_menu_small.render('Idioma: ' + str(language), True, black), [128, 200])
+        label = font.render(title, True, black)
+        box = label.get_rect(center=(cx, 130)).inflate(40, 24)
+        pygame.draw.rect(self.screen, black, box, 2)
+        self.screen.blit(label, label.get_rect(center=box.center))
 
-            self.resolution_rect = pygame.draw.rect(self.screen, [255, 255, 255], [120, 240, 150, 22], 1)
-            self.screen.blit(font_menu_small.render('Resolução: do monitor', True, black), [128, 240])
+        # linhas "nome: valor" com os nomes alinhados à direita e os valores à esquerda de uma coluna
+        names = [font_small.render(name + ':', True, (90, 90, 90)) for name, _ in rows]
+        values = [font_small.render(value, True, black) for _, value in rows]
+        row_h, gap = 30, 6
+        col = 14  # espaço entre a coluna dos nomes e a dos valores
+        names_w = max(n.get_width() for n in names)
+        values_w = max(v.get_width() for v in values)
+        panel = pygame.Rect(0, 0, names_w + col + values_w + 48, len(rows) * (row_h + gap) - gap + 28)
+        panel.midtop = (cx, 205)
+        pygame.draw.rect(self.screen, black, panel, 1)
+        split = panel.x + 24 + names_w
+        for k, (name, value) in enumerate(zip(names, values)):
+            y = panel.y + 14 + k * (row_h + gap) + row_h // 2
+            self.screen.blit(name, name.get_rect(midright=(split, y)))
+            self.screen.blit(value, value.get_rect(midleft=(split + col, y)))
 
-            self.fullscreen_rect = pygame.draw.rect(self.screen, [255, 255, 255], [120, 280, 150, 22], 1)
-            self.screen.blit(font_menu_small.render('Tela cheia: F11', True, black), [128, 280])
-
-            self.screen.blit(font_menu_small.render('', True, black), [128, 320])
-            self.screen.blit(font.render('Voltar (V)', True, black), [205, 450])
-
-        if language == 'EN-US':
-            self.screen.fill((255, 255, 255))
-            self.screen.blit(font.render('Options', True, black), [225, 100])
+        label = font.render(back, True, black)
+        button = label.get_rect().inflate(48, 0)
+        button.height = 38
+        button.midtop = (cx, panel.bottom + 40)
+        pygame.draw.rect(self.screen, black, button, 1)
+        self.screen.blit(label, label.get_rect(center=button.center))
 
     def mouse_collision(self, mouse_position):
         self.mouse_rect = pygame.draw.rect(self.screen, [self.r, self.g, self.b], (mouse_position[0], mouse_position[1], 10, 10))

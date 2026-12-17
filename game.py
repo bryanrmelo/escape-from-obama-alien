@@ -5,7 +5,7 @@ import sys
 import pygame
 import settings
 from character import Character, RUN_SPEED
-from enemy import Enemy, ENEMY_SPEED
+from enemy import Enemy, ENEMY_SPEED, ATTACK_ANIM, ATTACK_PAUSE, VIEW_RANGE, VIEW_ANGLE, CHASE, SEARCH, PATROL as PATROL_STATE, HEAR_RANGE, TOUCH_RANGE
 from npc import NPC
 from hud import Hud
 from menu import Menu
@@ -36,6 +36,18 @@ IS_WEB = sys.platform == 'emscripten'
 # inventário: painel no meio de baixo da tela com 3 espaços (centro de cada um)
 SLOT_SIZE = 40
 SLOT_GAP = 46  # distância entre os centros dos espaços
+MAX_LIVES = 3
+INVULNERABLE_TIME = 2.4  # depois de levar dano, fica piscando e não toma outro golpe (um pouco mais que o atordoamento do alien)
+KNOCKBACK = 40  # pixels que o jogador é empurrado pelo golpe
+SLASH_TIME = 0.3  # duração do risco das garras
+HEART = [  # coração em pixel art (cada caractere = 3x3 px)
+    '.XX.XX.',
+    'XXXXXXX',
+    'XXXXXXX',
+    '.XXXXX.',
+    '..XXX..',
+    '...X...',
+]
 FLY_TIME = 0.5  # tempo que o item leva voando até o inventário (ver effects.fly)
 
 
@@ -57,6 +69,8 @@ class Game:
             self.screen = pygame.display.set_mode(self.logical_size(page_size), pygame.SCALED | pygame.FULLSCREEN)
         # menus e telas de fim são desenhados numa "página" 512x512 centralizada na tela
         self.page = pygame.Surface(page_size)
+        self.debug = False  # F3 liga/desliga a visão de debug da IA do alien (inclui o cone de visão)
+        self.cone_layer = pygame.Surface(self.screen.get_size(), pygame.SRCALPHA)  # camada do cone de visão
         self.clock = pygame.time.Clock()
 
         # fontes
@@ -121,6 +135,10 @@ class Game:
         self.elapsed = 0  # duração da partida, para o placar
         self.item_visible = [False] * len(self.npcs)  # item aparece depois de ver todas as falas do NPC
         self.item_taken = [False] * len(self.npcs)  # item foi para o HUD
+        self.lives = MAX_LIVES
+        self.invulnerable = 0
+        self.hurt_time = -10  # quando levou o último golpe (para as animações)
+        self.slash_pos = None
         self.item_time = [0.0] * len(self.npcs)  # quando cada item foi pego (para a animação)
         self.camera = (0, 0)
         self.step_timer = 0
@@ -168,6 +186,9 @@ class Game:
         return pygame.K_v if self.language == 'PT-BR' else pygame.K_b
 
     def on_keydown(self, key):
+        if key == pygame.K_F3:
+            self.debug = not self.debug
+            return
         if key == pygame.K_F11 and not IS_WEB:
             pygame.display.toggle_fullscreen()
             return
@@ -214,7 +235,7 @@ class Game:
             if key == pygame.K_ESCAPE:
                 self.state = MENU
                 self.character.stop()
-                self.sound.set_alien(0)
+                self.sound.reset_mix()
             elif key == pygame.K_e:
                 self.interact(+1)
             elif key == pygame.K_t:
@@ -285,7 +306,7 @@ class Game:
 
         if self.boss_active() and not self.boss_announced:
             self.boss_announced = True
-            self.enemy.velocity = RUN_SPEED  # com os 3 itens o alien fica tão rápido quanto você correndo
+            self.enemy.velocity = RUN_SPEED * 1.05  # com os 3 itens o alien fica mais rápido que você correndo
             self.sound.play('boss')
             self.fx.shake(0.6, 5)
             self.fx.flash((120, 0, 160), 0.5)
@@ -295,11 +316,21 @@ class Game:
             if not self.enemy_spawned:
                 self.spawn_enemy()
             if self.timer <= 0:
-                self.enemy.update(self.character, self.map, dt)
+                self.enemy.update(self.character, self.map, dt, self.time)
+                if self.enemy.just_spotted:  # te achou: som de alerta
+                    self.enemy.just_spotted = False
+                    self.sound.play('spot')
+                if self.enemy.suspect_started:  # começou a desconfiar
+                    self.enemy.suspect_started = False
+                    self.sound.play('suspect')
             # som do alien: mais alto quanto mais perto; longe ainda dá para ouvir baixinho
             dist = pygame.Vector2(self.enemy.rect.center).distance_to(self.character.rect.center)
             closeness = max(0.0, 1 - dist / 700)
-            self.sound.set_alien(0.12 + 0.38 * closeness ** 1.5)  # arquivo tem metade do pico de antes
+            # som do alien só na perseguição (com fade); a música de fundo sai enquanto isso
+            chasing = self.timer <= 0 and self.enemy.state == CHASE
+            self.sound.update_mix(dt, chasing, 0.2 + 0.4 * closeness ** 1.5)
+        else:
+            self.sound.update_mix(dt, False, 0)
 
         for i, npc in enumerate(self.npcs):
             if not self.item_visible[i] and self.talking is npc and npc.finished(self.language) and \
@@ -314,10 +345,61 @@ class Game:
         # tocar o chefe com os 3 itens é o objetivo; o alien encostar é derrota
         if self.boss_active() and self.boss.rect.colliderect(self.character.rect):
             self.victory()
-        elif self.enemy_active() and self.enemy.rect.colliderect(self.character.rect):
-            self.game_over()
+        elif self.enemy_active() and self.timer <= 0 and self.invulnerable <= 0 and \
+                self.enemy.can_attack() and self.enemy.rect.colliderect(self.character.rect):
+            self.hit_player()
+        self.invulnerable = max(0, self.invulnerable - dt)
 
         self.update_camera()
+
+    def draw_suspicion(self):
+        # medidor de suspeita embaixo dos corações; cheio e piscando quando ele te persegue
+        if not (self.enemy_active() and self.timer <= 0):
+            return
+        enemy = self.enemy
+        level = 1.0 if enemy.state == CHASE else enemy.suspicion
+        if level <= 0:
+            return
+        x, y, w = 8, 32, 74
+        chasing = enemy.state == CHASE
+        blink = int(self.time * 8) % 2
+        color = ((255, 60, 60) if blink else (170, 30, 30)) if chasing else (255, int(200 - 150 * level), 40)
+        pygame.draw.rect(self.screen, (0, 0, 0), (x - 3, y - 2, w + 6, 24), border_radius=3)
+        text = ('PERSEGUINDO' if chasing else 'SUSPEITA') if self.language == 'PT-BR' else ('CHASING' if chasing else 'SUSPICION')
+        self.screen.blit(self.font_timer.render(text, True, color), (x, y))
+        pygame.draw.rect(self.screen, (60, 40, 40), (x, y + 12, w, 6))
+        pygame.draw.rect(self.screen, color, (x, y + 12, round(w * level), 6))
+
+    def hit_player(self):
+        # golpe do alien: perde um coração, é empurrado para trás e o alien fica parado 1 s
+        self.lives -= 1
+        self.enemy.attack()
+        self.invulnerable = INVULNERABLE_TIME
+        self.hurt_time = self.time
+        self.slash_pos = self.character.rect.center
+        self.sound.play('attack')
+        self.sound.play('hurt')
+        self.fx.shake(0.3, 6)
+        self.fx.flash((255, 0, 0), 0.25)
+        self.fx.burst(self.character.rect.center, (220, 30, 40), 22)
+        self.knockback()
+        if self.lives <= 0:
+            self.game_over()
+
+    def knockback(self):
+        # empurra o jogador para longe do alien, um pixel por vez, parando na parede
+        away = pygame.Vector2(self.character.rect.center) - pygame.Vector2(self.enemy.rect.center)
+        if away.length() == 0:
+            away = pygame.Vector2(0, 1)
+        away = away.normalize()
+        pos = pygame.Vector2(self.character.rect.topleft)
+        for _ in range(KNOCKBACK):
+            pos += away
+            moved = self.character.rect.copy()
+            moved.topleft = (round(pos.x), round(pos.y))
+            if self.map.blocked(moved):
+                break
+            self.character.rect = moved
 
     def start_text(self):
         # reinicia a máquina de escrever (e a voz) da fala atual
@@ -354,7 +436,7 @@ class Game:
         self.state = VICTORY
         self.character.stop()
         self.sound.stop_music()
-        self.sound.set_alien(0)
+        self.sound.reset_mix()
         self.sound.play('victory')
         self.fx.flash((255, 230, 120), 0.6)
         best = self.best_times.get(self.level)
@@ -366,7 +448,7 @@ class Game:
         self.state = GAME_OVER
         self.character.stop()
         self.sound.stop_music()
-        self.sound.set_alien(0)
+        self.sound.reset_mix()
         self.sound.play('game_over')
         self.fx.flash((255, 0, 0), 0.6)
 
@@ -439,6 +521,8 @@ class Game:
     def draw_world(self):
         self.update_camera()
         self.map.draw(self.screen, self.camera)
+        if self.debug and self.enemy_active() and self.timer <= 0:  # o cone só aparece no debug
+            self.draw_vision_cone()
         for i, npc in enumerate(self.npcs):
             if self.item_visible[i] and not self.item_taken[i]:
                 # item flutua e brilha
@@ -455,10 +539,16 @@ class Game:
             pulse = 1 + 0.06 * math.sin(self.time * 5)
             img = pygame.transform.rotozoom(self.boss.image, 0, pulse)
             self.screen.blit(img, img.get_rect(center=self.to_screen(self.boss.rect).center))
-        self.screen.blit(self.character.image, self.to_screen(self.character.rect).move(0, -self.character.bob))
+        # piscando enquanto está invulnerável depois de um golpe
+        if self.invulnerable <= 0 or int(self.time * 12) % 2:
+            self.screen.blit(self.character.image, self.to_screen(self.character.rect).move(0, -self.character.bob))
         if self.enemy_active():
-            wobble = round(math.sin(self.time * 12) * 2)
-            self.screen.blit(self.enemy.image, self.to_screen(self.enemy.rect).move(0, wobble))
+            self.draw_enemy()
+            if self.timer <= 0:
+                self.draw_alert()
+                if self.debug:
+                    self.draw_ai_debug()
+        self.draw_slash()
         self.fx.draw_particles(self.screen, self.camera)
         if self.enemy_active() and self.timer <= 0:
             self.draw_alien_warning()
@@ -478,6 +568,212 @@ class Game:
         self.draw_timer()
         self.draw_stamina()
         self.draw_minimap()
+        self.draw_hearts()
+        self.draw_suspicion()
+
+    def draw_vision_cone(self):
+        # cone de visão do alien: amarelo patrulhando, laranja procurando, vermelho perseguindo.
+        # Cada raio para na primeira parede, então o cone não atravessa as paredes
+        enemy = self.enemy
+        origin = pygame.Vector2(enemy.rect.center)
+        points = [origin]
+        for k in range(-VIEW_ANGLE // 2, VIEW_ANGLE // 2 + 1, 4):
+            direction = enemy.facing.rotate(k)
+            length = self.map.ray_length(origin, direction, enemy.view_range())
+            points.append(origin + direction * length)
+        cam = pygame.Vector2(self.camera)
+        points = [p - cam for p in points]
+        if enemy.state == CHASE:
+            color = (255, 40, 40)
+        elif enemy.state == SEARCH:
+            color = (255, 150, 30)
+        else:
+            color = (255, 230, 90)
+        alpha = 70 if enemy.state == CHASE else 45
+        self.cone_layer.fill((0, 0, 0, 0))
+        pygame.draw.polygon(self.cone_layer, (*color, alpha), points)
+        pygame.draw.lines(self.cone_layer, (*color, alpha + 60), False, points[1:], 1)
+        self.screen.blit(self.cone_layer, (0, 0))
+
+    def draw_ai_debug(self):
+        # mostra o que o alien está verificando: raio de visão até você (com os pontos testados),
+        # onde bateu na parede, o caminho que ele segue, o destino e os raios de audição/toque
+        enemy = self.enemy
+        cam = pygame.Vector2(self.camera)
+        center = pygame.Vector2(enemy.rect.center) - cam
+
+        # círculos: audição (só conta se você estiver correndo) e toque
+        pygame.draw.circle(self.screen, (120, 200, 255) if enemy.heard else (70, 90, 120), center, HEAR_RANGE, 1)
+        pygame.draw.circle(self.screen, (200, 120, 255), center, TOUCH_RANGE, 1)
+
+        # caminho até o destino (blocos) e o destino
+        for cell in enemy.path:
+            p = pygame.Vector2(self.map.to_pixels(cell)) - cam
+            pygame.draw.rect(self.screen, (0, 220, 220), (p.x - 2, p.y - 2, 4, 4))
+        if enemy.waypoint is not None:  # ponto para onde ele está indo em linha reta
+            wp = enemy.waypoint - cam
+            pygame.draw.line(self.screen, (0, 255, 255), center, wp, 1)
+            pygame.draw.circle(self.screen, (0, 255, 255), wp, 5, 2)
+        if enemy.state == PATROL_STATE and enemy.patrol_goal is not None:
+            goal = pygame.Vector2(self.map.to_pixels(enemy.patrol_goal)) - cam
+            pygame.draw.rect(self.screen, (90, 160, 255), (goal.x - 6, goal.y - 6, 12, 12), 2)
+        if enemy.last_seen is not None and enemy.state != PATROL_STATE:
+            ls = pygame.Vector2(enemy.last_seen) - cam
+            color = (255, 150, 30)
+            pygame.draw.line(self.screen, color, ls + (-6, -6), ls + (6, 6), 2)
+            pygame.draw.line(self.screen, color, ls + (-6, 6), ls + (6, -6), 2)
+
+        # verificação de visão deste quadro
+        check = enemy.check
+        reason = '-'
+        if check:
+            reason = check['reason']
+            start, end = check['from'] - cam, check['to'] - cam
+            if check['samples']:
+                last = (check['hit'] if check['hit'] is not None else check['to']) - cam
+                pygame.draw.line(self.screen, (60, 255, 90) if check['result'] else (255, 70, 70), start, last, 1)
+                for p in check['samples']:
+                    pygame.draw.rect(self.screen, (255, 255, 255), (p.x - cam.x - 1, p.y - cam.y - 1, 2, 2))
+                if check['hit'] is not None:  # onde a parede bloqueou
+                    h = check['hit'] - cam
+                    pygame.draw.circle(self.screen, (255, 40, 40), h, 5, 2)
+            else:  # nem chegou a traçar o raio (longe ou fora do cone)
+                self.draw_dashed(start, end, (150, 150, 150))
+
+        # texto com o estado
+        dist = pygame.Vector2(enemy.rect.center).distance_to(self.character.rect.center)
+        angle = enemy.facing.angle_to(pygame.Vector2(self.character.rect.center) - pygame.Vector2(enemy.rect.center))
+        angle = (angle + 180) % 360 - 180
+        lines = [f'estado: {enemy.state}', f'visão: {reason}', f'suspeita: {enemy.suspicion * 100:.0f}%', f'dist: {dist:.0f}  ângulo: {angle:.0f}°']
+        if enemy.state == SEARCH:
+            lines.append(f'procurando: {max(0, enemy.search_timer):.1f}s  alcance: {enemy.view_range():.0f}')
+        if enemy.heard:
+            lines.append('ouviu você correndo')
+        y = center.y + 22
+        for text in lines:
+            label = self.font_timer.render(text, True, (255, 255, 255))
+            rect = label.get_rect(midtop=(center.x, y))
+            pygame.draw.rect(self.screen, (0, 0, 0), rect.inflate(4, 0))
+            self.screen.blit(label, rect)
+            y += 11
+
+    def draw_dashed(self, a, b, color, dash=6):
+        a, b = pygame.Vector2(a), pygame.Vector2(b)
+        length = a.distance_to(b)
+        if length == 0:
+            return
+        direction = (b - a) / length
+        for d in range(0, int(length), dash * 2):
+            pygame.draw.line(self.screen, color, a + direction * d, a + direction * min(d + dash, length), 1)
+
+    def draw_alert(self):
+        # "!" quando te avista (pula) e "?" enquanto procura, em cima da cabeça do alien
+        enemy = self.enemy
+        top = self.to_screen(enemy.rect).midtop
+        age = self.time - enemy.spotted_at
+        if enemy.state == CHASE and age < 1.0:
+            text, color = '!', (255, 60, 60)
+            jump = round(-8 * max(0.0, 1 - age * 4))
+        elif enemy.state == SEARCH:
+            text, color = '?', (255, 170, 40)
+            jump = round(math.sin(self.time * 6) * 2)
+        elif enemy.suspicion > 0:
+            # desconfiado: "?" que vai enchendo de baixo para cima conforme a suspeita sobe
+            label = self.font_menu.render('?', True, (90, 90, 90))
+            rect = label.get_rect(midbottom=(top[0], top[1] - 2))
+            box = rect.inflate(6, 0)
+            pygame.draw.rect(self.screen, self.config.black, box, border_radius=4)
+            self.screen.blit(label, rect)
+            fill = round(rect.height * enemy.suspicion)
+            color = (255, int(220 - 160 * enemy.suspicion), 40)
+            colored = self.font_menu.render('?', True, color)
+            area = pygame.Rect(0, rect.height - fill, rect.width, fill)
+            self.screen.blit(colored, (rect.x, rect.y + rect.height - fill), area)
+            return
+        else:
+            return
+        label = self.font_menu.render(text, True, color)
+        rect = label.get_rect(midbottom=(top[0], top[1] - 2 + jump))
+        pygame.draw.rect(self.screen, self.config.black, rect.inflate(6, 0), border_radius=4)
+        self.screen.blit(label, rect)
+
+    def draw_enemy(self):
+        enemy = self.enemy
+        rect = self.to_screen(enemy.rect)
+        img = enemy.image
+        if enemy.attack_time > 0:
+            # bote: avança na direção do jogador e volta, crescendo um pouco
+            t = 1 - enemy.attack_time / ATTACK_ANIM
+            lunge = math.sin(t * math.pi)
+            direction = pygame.Vector2(self.character.rect.center) - pygame.Vector2(enemy.rect.center)
+            if direction.length():
+                direction = direction.normalize()
+            img = pygame.transform.rotozoom(img, 0, 1 + 0.25 * lunge)
+            center = pygame.Vector2(rect.center) + direction * 12 * lunge
+            self.screen.blit(img, img.get_rect(center=(round(center.x), round(center.y))))
+            return
+        if enemy.pause > 0:
+            # atordoado depois do golpe: balança e estrelinhas girando em volta da cabeça
+            wobble = round(math.sin(self.time * 20) * 1)
+            self.screen.blit(img, rect.move(0, wobble))
+            head = pygame.Vector2(rect.centerx, rect.top + 2)
+            for k in range(3):
+                a = self.time * 6 + k * 2.1
+                p = head + pygame.Vector2(math.cos(a) * 13, math.sin(a) * 4)
+                pygame.draw.rect(self.screen, (255, 230, 80), (round(p.x) - 1, round(p.y) - 1, 3, 3))
+            # barrinha do atordoamento acabando
+            w = round(24 * enemy.pause / ATTACK_PAUSE)
+            pygame.draw.rect(self.screen, (0, 0, 0), (rect.centerx - 13, rect.bottom + 2, 26, 4))
+            pygame.draw.rect(self.screen, (255, 230, 80), (rect.centerx - 12, rect.bottom + 3, w, 2))
+            return
+        else:
+            wobble = round(math.sin(self.time * 12) * 2)
+        self.screen.blit(img, rect.move(0, wobble))
+
+    def draw_slash(self):
+        # três riscos de garra sobre o jogador, que aparecem e somem
+        age = self.time - self.hurt_time
+        if self.slash_pos is None or age > SLASH_TIME:
+            return
+        t = age / SLASH_TIME
+        cx, cy = self.to_screen(pygame.Rect(self.slash_pos, (0, 0))).topleft
+        grow = min(1.0, t * 3)  # o risco "corre" no começo
+        color = (255, int(255 * (1 - t)), int(255 * (1 - t)))
+        width = max(1, round(4 * (1 - t)))
+        for k in (-1, 0, 1):
+            start = pygame.Vector2(cx - 14 + k * 7, cy - 16)
+            end = start + pygame.Vector2(20, 30) * grow
+            pygame.draw.line(self.screen, color, start, end, width)
+
+    def draw_hearts(self):
+        # 3 corações no canto superior esquerdo; o perdido treme e encolhe
+        size = 3
+        for i in range(MAX_LIVES):
+            x, y = 8 + i * 26, 8
+            full = i < self.lives
+            lost_age = self.time - self.hurt_time
+            just_lost = i == self.lives and lost_age < 0.6
+            scale = 1.0
+            if just_lost:
+                x += round(math.sin(lost_age * 60) * 3 * (1 - lost_age / 0.6))
+                scale = 1 + 0.5 * (1 - lost_age / 0.6)
+            elif full and self.lives == 1:  # último coração bate
+                scale = 1 + 0.12 * max(0.0, math.sin(self.time * 8))
+            px = max(1, round(size * scale))
+            ox = x - (px - size) * 3
+            oy = y - (px - size) * 3
+            for row, line in enumerate(HEART):
+                for col, ch in enumerate(line):
+                    if ch != 'X':
+                        continue
+                    rect = (ox + col * px, oy + row * px, px, px)
+                    if full or just_lost:
+                        color = (230, 40, 60) if (row, col) != (1, 1) else (255, 190, 200)
+                        if just_lost:
+                            color = (255, 255, 255) if int(lost_age * 20) % 2 else color
+                    else:
+                        color = (60, 30, 40)
+                    self.screen.fill(color, rect)
 
     def draw_minimap(self):
         # minimapa no canto inferior direito, só com você e o chefe

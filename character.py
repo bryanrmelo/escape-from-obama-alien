@@ -1,10 +1,9 @@
 import math
 import pygame
 
-from enemy import ENEMY_SPEED
-
-WALK_SPEED = ENEMY_SPEED * 0.9  # andando é 90% do alien: ele te alcança se você só andar
-RUN_SPEED = ENEMY_SPEED * 1.15  # correndo é só um pouco mais rápido que ele
+BASE_SPEED = 2.4  # referência das velocidades do jogador (pixels por quadro)
+WALK_SPEED = BASE_SPEED * 0.9  # 2,16: andando o alien te alcança
+RUN_SPEED = BASE_SPEED * 1.15  # 2,76: correndo é só um pouco mais rápido que o alien perseguindo
 
 STAMINA_MAX = 1.0
 STAMINA_DRAIN = 0.3  # por segundo correndo (dura ~3,3 s)

@@ -227,6 +227,38 @@ class Map:
                     return True
         return False
 
+    def line_of_sight(self, a, b, step=8):
+        # True se não há parede entre os pontos a e b (em pixels)
+        return self.trace(a, b, step)[0]
+
+    def trace(self, a, b, step=8):
+        # anda de a até b testando um ponto a cada `step` px.
+        # Devolve (livre?, pontos testados, ponto onde bateu na parede ou None)
+        a, b = pygame.Vector2(a), pygame.Vector2(b)
+        dist = a.distance_to(b)
+        samples = []
+        if dist == 0:
+            return True, samples, None
+        direction = (b - a) / dist
+        travelled = 0.0
+        while travelled < dist:
+            p = a + direction * travelled
+            samples.append(p)
+            if (int(p.x) // TILE, int(p.y) // TILE) not in self.floor:
+                return False, samples, p
+            travelled += step
+        return True, samples, None
+
+    def ray_length(self, origin, direction, max_length, step=6):
+        # até onde um raio anda a partir de origin antes de bater numa parede
+        travelled = 0.0
+        while travelled < max_length:
+            p = origin + direction * travelled
+            if (int(p.x) // TILE, int(p.y) // TILE) not in self.floor:
+                return travelled
+            travelled += step
+        return max_length
+
     @staticmethod
     def to_cell(position):
         return position[0] // TILE, position[1] // TILE
